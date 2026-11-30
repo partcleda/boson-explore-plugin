@@ -1,0 +1,65 @@
+/* Hand-written: one cell per way a library can model a register. Not a real library. */
+library (mb_fixture) {
+  time_unit : "1ns";
+  cell (INV) { area : 1.0; pin (A) { direction : input; } pin (Y) { direction : output; function : "!A"; } }
+  cell (DFF) {
+    area : 5.0;
+    ff (IQ, IQN) { clocked_on : "CK"; next_state : "D"; }
+    pin (CK) { direction : input; clock : true; } pin (D) { direction : input; }
+    pin (Q) { direction : output; function : "IQ"; }
+  }
+  cell (DFFR) {
+    area : 5.5;
+    ff (IQ, IQN) { clocked_on : "CK"; next_state : "D"; clear : "!RN"; }
+    pin (CK) { direction : input; clock : true; } pin (D) { direction : input; } pin (RN) { direction : input; }
+    pin (Q) { direction : output; function : "IQ"; }
+  }
+  cell (SDFF) {
+    area : 6.0;
+    ff (IQ, IQN) { clocked_on : "CK"; next_state : "(SE*SI)+(!SE*D)"; }
+    pin (CK) { direction : input; clock : true; } pin (D) { direction : input; }
+    pin (SI) { direction : input; } pin (SE) { direction : input; }
+    pin (Q) { direction : output; function : "IQ"; }
+    test_cell () {
+      ff (IQ, IQN) { clocked_on : "CK"; next_state : "D"; }
+      pin (SI) { direction : input; signal_type : test_scan_in; }
+      pin (SE) { direction : input; signal_type : test_scan_enable; }
+    }
+  }
+  cell (MB2) {
+    area : 9.0;
+    ff_bank (IQ, IQN, 2) { clocked_on : "CK"; next_state : "D0 D1"; }
+    pin (CK) { direction : input; clock : true; } pin (D0) { direction : input; } pin (D1) { direction : input; }
+    pin (Q0) { direction : output; function : "IQ"; } pin (Q1) { direction : output; function : "IQ"; }
+  }
+  cell (MB4S) {
+    area : 20.0;
+    ff_bank (IQ, IQN, 4.0) { clocked_on : "CK"; next_state : "D0 D1 D2 D3"; }
+    pin (CK) { direction : input; clock : true; }
+    pin (SE) { direction : input; signal_type : test_scan_enable; }
+    pin (SI) { direction : input; signal_type : test_scan_in; }
+  }
+  cell (MB8) {
+    area : 34.0;
+    dont_use : true;
+    ff_bank (IQ, IQN, "8") { clocked_on : "!CK"; next_state : "D"; }
+    pin (CK) { direction : input; clock : true; }
+  }
+  cell (MB2ST) {
+    area : 9.5;
+    statetable ("CK D0 D1", "IQ0 IQ1") { table : "R L/H L/H : - - : L/H L/H"; }
+    pin (CK) { direction : input; clock : true; }
+    pin (Q0) { direction : output; internal_node : "IQ0"; } pin (Q1) { direction : output; internal_node : "IQ1"; }
+  }
+  cell (MB2FF) {
+    area : 9.8;
+    ff (IQ0, IQN0) { clocked_on : "CK"; next_state : "D0"; }
+    ff (IQ1, IQN1) { clocked_on : "CK"; next_state : "D1"; }
+    pin (CK) { direction : input; clock : true; }
+  }
+  cell (LAT) {
+    area : 4.0;
+    latch (IQ, IQN) { enable : "G"; data_in : "D"; }
+    pin (G) { direction : input; } pin (D) { direction : input; }
+  }
+}

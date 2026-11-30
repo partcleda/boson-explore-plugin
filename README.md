@@ -166,6 +166,17 @@ self-contained.)
     stays local; an anonymized per-shape summary can be sent to partcl with
     `report_feedback`. Triggers on "boson can't parse my lib", "invalid
     constraint table", "does boson read every table correctly".
+  - *Multi-bit banking* (`references/multibit-banking.md`) — Find out why a
+    netlist has few or no multi-bit registers. `multibit_debug.tcl` collects
+    boson's own reports in the user's session without changing it: whether
+    banking is on, the cells boson read, the register bits held in multi-bit
+    cells, and `bank_multibit_flops -report_only` (the bank widths boson can
+    use, the multi-bit cells it cannot and why, the flops left single-bit by
+    reason). `multibit_census.py` reads the Liberty files themselves, lists
+    every multi-bit cell by model, width and flavor, and checks the two
+    against each other. The reports stay local; a counts-only summary can be
+    shared. Triggers on "why does boson's netlist have twice the instances",
+    "why didn't boson use my multi-bit flops".
 - **`skills/boson-help`** — find the boson command before assuming a gap.
   boson documents itself: `help search <words>` (real keyword search over
   command names, descriptions, user procs and app variables),
@@ -188,7 +199,7 @@ self-contained.)
   `/boson-rtl-fix`, `/boson-rtl-evolve` (RTL optimize); `/boson-diagnose`,
   `/boson-netlist-debug`, `/boson-datapath-audit`, `/boson-minimal-repro`,
   `/boson-reference-compare`, `/boson-dc-datapath-compare`,
-  `/boson-liberty-shapes` (diagnose); `/boson-help` (find the command,
+  `/boson-liberty-shapes`, `/boson-multibit-debug` (diagnose); `/boson-help` (find the command,
   read the error).
 - **`designs/picorv32/`** — a vendored copy of
   [picorv32](https://github.com/YosysHQ/picorv32) (ISC license), a small
