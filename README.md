@@ -83,8 +83,10 @@ self-contained.)
     with boson as the evaluator. The objective is max Fmax
     (1/(T − WNS)), min area or min power, optionally with caps on the
     others, e.g. area ≤ +15 %. Each candidate is one hypothesis, committed,
-    passed through an equivalence gate (lint, sound formal miter, lockstep
-    co-simulation with directed corners), then scored by boson: compile →
+    passed through an equivalence gate (lint, a formal proof with boson's
+    own `check_equivalence` and a sound miter in another tool when it
+    can't decide, lockstep co-simulation with directed corners), then
+    scored by boson: compile →
     timing/area/power. The skill includes anti-gaming
     rules, a results ledger and a budget. It ends with a declared final
     that is rerun and signed off. Triggers on "optimise this RTL for Fmax",

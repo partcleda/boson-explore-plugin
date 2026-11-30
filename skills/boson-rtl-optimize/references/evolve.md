@@ -39,14 +39,19 @@ something different is not a result.
      X literals or `unique`/`priority` qualifiers, `initial`, `#` delays,
      and system tasks. The same text must mean the same hardware in
      simulation, formal and synthesis.
-  2. **Formal sequential equivalence** against the original. Use a miter
-     that compares the outputs every cycle from reset, with all inputs
-     free. **Keep the miter sound.** Don't ignore X on the gold side
-     (`-ignore_gold_x`) and then zero undefined values. Together they turn
-     the X-mask into `gold == 0` and hide every 0→1 difference. If you
-     zero undefined values (`setundef -zero`), do it on both copies before
-     building the miter. Report PROVEN or BOUNDED(k) honestly: BOUNDED
-     only means no difference was found within k cycles.
+  2. **Formal sequential equivalence** against the original, comparing
+     the outputs every cycle from reset, with all inputs free. Use
+     boson's own `check_equivalence` first (see
+     [Formal equivalence with boson](#formal-equivalence-with-boson)
+     below): it reads both RTL versions directly and usually answers in
+     milliseconds to seconds. When it says UNKNOWN, fall back to a miter
+     in another tool (Yosys/EQY/SBY). **Keep that miter sound.** Don't
+     ignore X on the gold side (`-ignore_gold_x`) and then zero undefined
+     values. Together they turn the X-mask into `gold == 0` and hide every
+     0→1 difference. If you zero undefined values (`setundef -zero`), do
+     it on both copies before building the miter. Report PROVEN or
+     BOUNDED(k) honestly: BOUNDED only means no difference was found
+     within k cycles.
   3. **Lockstep co-simulation** against the original, comparing every
      output bit at every clock edge. Pulse every reset at time 0 and again
      mid-run. Random seeds aren't enough: add **directed configuration
@@ -56,6 +61,82 @@ something different is not a result.
      corner.
 - Test the gate itself first. It must PASS the original and FAIL a few
   hand-made mutants, including a 0→1 output flip.
+
+## Formal equivalence with boson
+
+boson has a sequential equivalence checker built in: `check_equivalence`
+(boson 1.1131.1 and later). If `help check_equivalence` doesn't find it,
+the installed boson is older; use the fallback miter. It needs no
+Liberty file and no GPU when both sides are RTL. It pairs registers by
+simulation and induction, not by name, so renamed, merged, retimed or
+re-encoded state is fine. Only the ports must keep their names.
+
+```tcl
+# gold/ holds the original RTL, cand/ the candidate, each with the same
+# eqv_top.sv wrapper (below); `include resolves beside each wrapper
+puts [check_equivalence -gold gold/eqv_top.sv -gate cand/eqv_top.sv -top eqv_top]
+```
+
+**Start it from reset.** `check_equivalence` starts both designs from
+an all-zero power-on state and leaves every input free from cycle 0,
+reset included. It does not assume that reset is applied first. A
+candidate whose reset value isn't all zeros (a one-hot state register,
+a register that resets to 1) then fails even though it is equivalent from
+reset. Wrap each side in the same small top that forces reset in the
+first cycle, and compare the wrappers:
+
+```systemverilog
+// eqv_top.sv: the same file in gold/ and cand/, beside that side's RTL
+`include "top.sv"            // that side's top module
+module eqv_top(input clk, input rst, /* every other port of top */ ...);
+  reg started;               // 0 at power-on, 1 from the second cycle
+  always @(posedge clk) started <= 1'b1;
+  top u (.clk(clk), .rst(rst | ~started), /* .port(port) for the rest */ ...);
+endmodule
+```
+
+For an active-low reset, use `.rst_n(rst_n & started)`. With several
+resets, force each of them from `started` in the same wrapper. A register with no
+reset starts at 0 in both designs, which is an assumption.
+`-init unknown` drops that assumption, but it also leaves `started`
+unknown, so don't combine it with the wrapper. When the original
+already behaves the same from any start (a purely combinational block,
+or every register reset), the wrapper changes nothing.
+
+**Read the verdict literally:**
+
+| `check_equivalence` says | means | do |
+|---|---|---|
+| `EQUIVALENT` | proven for every input sequence from the start state (the `Method` line says how: `SignalCorrespondence`, `KInduction(k=…)`, `Pdr`, …) | record PROVEN (boson) and go on to co-simulation |
+| `NOT_EQUIVALENT (counterexample at cycle N, verified)` | a real difference, replayed on both designs | reject the candidate. The printed per-cycle inputs are a ready-made directed test; add it to the co-simulation set |
+| `NOT_EQUIVALENT (… unverified)` | the checker found a difference it could not replay | treat it as unproven: confirm it with the fallback miter or a simulation of the trace before rejecting |
+| `UNKNOWN` | not proven and not disproven within its limits | not a pass. Run the fallback miter; report BOUNDED(k) or FAIL from it, never PROVEN |
+
+- In a script, `check_equivalence -quiet` returns `1`, `0` or `-1`
+  (EQUIVALENT, NOT_EQUIVALENT, UNKNOWN). Treat anything other than `1`
+  as a fail of the gate.
+- Run it on the original against itself before the loop, together with
+  the mutants above. On a large block it can return UNKNOWN even for two
+  identical copies (picorv32 does after about 25 s on boson 1.1134). If
+  so, use the fallback miter for this design, and say so in the report.
+- `-blackbox <module>` treats a submodule both sides share unchanged as
+  a cut point, which shrinks the proof. Use it only for modules the
+  candidate didn't touch.
+- `-max_k` and `-max_bmc` raise the induction and BMC depth when the
+  answer is UNKNOWN on a design that is otherwise small.
+- After `compile`, a bare `check_equivalence` compares the RTL you
+  compiled with boson's mapped netlist. This checks boson's synthesis,
+  not your candidate. It is cheap to add to the final's sign-off. Report
+  a NOT_EQUIVALENT there to partcl (`report_feedback`) rather than
+  rejecting the candidate. On boson 1.1134 it stops with `SYN-999 ...
+  has no Liberty function` when the netlist has integrated clock gates
+  whose Liberty cell is described by a `statetable` (sky130's
+  `dlclkp`). That's a gap in the checker, not a difference: say the
+  netlist check didn't run, and don't turn off clock gating in the
+  scored flow to get around it.
+- At sign-off, also prove the final with an independent tool when one is
+  available. A proof from boson's checker and boson's scores come from
+  the same vendor.
 
 ## Anti-gaming
 
