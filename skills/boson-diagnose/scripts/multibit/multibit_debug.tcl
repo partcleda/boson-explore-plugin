@@ -19,9 +19,11 @@ file mkdir $mb_out
 file delete -force $mb_out/banking_detail.txt
 
 # One report per file. A command this boson version does not have is recorded in the
-# file and the rest still run.
+# file and the rest still run. Each file is removed first, so a report that fails
+# never leaves an earlier run's text in place.
 proc mb_report {file script} {
     global mb_out
+    file delete -force $mb_out/$file
     if {[catch {redirect -file $mb_out/$file $script} err]} {
         set fh [open $mb_out/$file a]
         puts $fh "NOT RUN: $err"
