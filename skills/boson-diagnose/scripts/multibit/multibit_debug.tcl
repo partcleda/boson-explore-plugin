@@ -15,6 +15,8 @@
 # see references/multibit-banking.md for what can be shared.
 if {![info exists mb_out]} { set mb_out mb_debug }
 file mkdir $mb_out
+# A rerun must not leave the previous run's per-flop detail beside new reports.
+file delete -force $mb_out/banking_detail.txt
 
 # One report per file. A command this boson version does not have is recorded in the
 # file and the rest still run.

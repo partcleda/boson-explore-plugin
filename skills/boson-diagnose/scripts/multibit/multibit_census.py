@@ -166,12 +166,9 @@ def parse_report_lib(text: str) -> dict[str, dict[str, set[str]]] | None:
 
 def report_attrs(report_lib: dict, c: dict) -> set[str] | None:
     """What report_lib says about one Liberty cell: its attribute strings, or None when
-    boson did not list it. A cell is looked up in its own library; when report_lib has
-    no section of that name, in every section."""
-    if c["library"] in report_lib:
-        return report_lib[c["library"]].get(c["cell"])
-    found = [lib[c["cell"]] for lib in report_lib.values() if c["cell"] in lib]
-    return set().union(*found) if found else None
+    boson did not list it. A cell is looked up in its own library only; a library with
+    no section in the report was not loaded."""
+    return report_lib.get(c["library"], {}).get(c["cell"])
 
 
 def parse_banking(text: str) -> dict | None:
@@ -214,7 +211,7 @@ def _indented(lines):
 def check(cells: list[dict], report_lib: dict | None, banking: dict | None) -> list[str]:
     findings = []
     multi = [c for c in cells if c["width"] != 1]
-    banned = set()                      # (library, cell) boson holds as dont_use
+    banned = set()                      # (library, cell) every report row holds as dont_use
     if report_lib is not None:
         for c in multi:
             seen = report_attrs(report_lib, c)
@@ -225,7 +222,7 @@ def check(cells: list[dict], report_lib: dict | None, banking: dict | None) -> l
             if len(seen) > 1:
                 findings.append(f"AMBIGUOUS IN REPORT: {c['cell']} ({c['width']} bits) is listed more than once "
                                 "with different attributes; two loaded libraries share its name")
-            if any("d" in attrs for attrs in seen):
+            if all("d" in attrs for attrs in seen):
                 banned.add((c["library"], c["cell"]))
             if all("s" not in attrs for attrs in seen):
                 findings.append(f"NOT SEQUENTIAL IN BOSON: {c['cell']} ({c['model']}, {c['width']} bits)")

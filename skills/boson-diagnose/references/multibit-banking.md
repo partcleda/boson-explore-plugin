@@ -59,7 +59,7 @@ flop flavor (scan or not, async clear and preset, clock edge) the `ff_bank`
 widths the library offers; boson's SYN-802 summary; and the findings. It exits
 1 when a check against boson finds something. Without the two `--` options it
 is a census of the files alone. Each cell is looked up in `lib.rpt` under its
-own library. If `lib.rpt` holds no cell table (the command did not run), the
+own library; a library with no section there counts as not loaded. If `lib.rpt` holds no cell table (the command did not run), the
 census says so and skips the loaded-cell check instead of calling every cell
 missing.
 
@@ -69,10 +69,10 @@ Start with `inferencing.rpt` and `app_vars.rpt`.
 
 | you see | meaning | what to do |
 |---|---|---|
-| 0% of the bits in multi-bit cells, `EXPERIMENTAL_multibit_banking` is `false`, and the compile log has no SYN-802 line | banking never ran | `set_app_var multibit_banking true` before `compile` (banks at the end of every compile), or run `bank_multibit_flops` after it. Search the log for CMD-601 and CMD-101: a multi-bit option or command from another tool's script that boson did not know is the usual cause |
-| 0% of the bits in multi-bit cells, and the compile log has a SYN-802 line | the script ran `bank_multibit_flops` and it merged nothing | the setting does not matter here; read that SYN-802 summary and the rows below |
+| 0% of the bits in multi-bit cells, `EXPERIMENTAL_multibit_banking` is `false`, and the compile log has no SYN-802 summary that starts `Banked` | banking never ran | `set_app_var multibit_banking true` before `compile` (banks at the end of every compile), or run `bank_multibit_flops` after it. Search the log for CMD-601 and CMD-101: a multi-bit option or command from another tool's script that boson did not know is the usual cause |
+| 0% of the bits in multi-bit cells, and the compile log has a SYN-802 summary that starts `Banked` | banking ran and left no bits in multi-bit cells | read that SYN-802 summary and the rows below. A summary that starts `Would bank` is from `-report_only` (this method runs one): it predicts what could merge and changes nothing |
 | SYN-802 says the library declares no multi-bit ff_bank cells at all, and the census lists multi-bit `ff_bank` cells (finding `NO BANKS SEEN`) | boson did not load them | compare the census's file list with the flow's `read_liberty` list; a `NOT LOADED` finding names each missing cell |
-| SYN-802 says the library declares no multi-bit ff_bank cells at all, and the census lists multi-bit cells of other models only | boson loaded them; their model is the limit | see `NOT AN FF_BANK` below |
+| SYN-802 says the library declares no multi-bit ff_bank cells at all, and the census lists multi-bit cells of other models only | the Liberty files offer no `ff_bank` to bank onto; this says nothing about which cells boson loaded | check `NOT LOADED` and `lib.rpt` first, then see `NOT AN FF_BANK` for the cells that are loaded |
 | finding `NOT LOADED` | the cell is in the Liberty file but not in `report_lib` | the file was not read, or boson dropped the cell: read the `read_liberty` messages for that file. Report it |
 | finding `NOT SEQUENTIAL IN BOSON` | boson loaded the cell but did not recognise a register in it | report it with the cell's model from the census |
 | finding `AMBIGUOUS IN REPORT` | two loaded libraries have the same library name and list the cell with different attributes | the census cannot tell which one the flow uses; check each library's `dont_use` for that cell by hand |

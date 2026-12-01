@@ -93,6 +93,14 @@ class AgainstBoson(unittest.TestCase):
         twice = REPORT_LIB + "\n" + REPORT_LIB.replace("MB2    9.0000   5     sd", "MB2    9.0000   5     s")
         f = mc.check(self.cells, mc.parse_report_lib(twice), None)
         self.assertTrue(any(x.startswith("AMBIGUOUS IN REPORT: MB2 ") for x in f), f)
+        # One of the two rows leaves MB2 usable, so its width still counts as wanted.
+        f = mc.check(self.cells, mc.parse_report_lib(twice), mc.parse_banking(BANKING))
+        self.assertTrue(any(x.startswith("WIDTH NOT USABLE") and "non-scan ff_bank cells of 2 bits" in x for x in f), f)
+
+    def test_a_library_missing_from_the_report_is_not_loaded(self):
+        other = mc.parse_report_lib(REPORT_LIB.replace("Library: mb_fixture", "Library: other_lib"))
+        f = mc.check(self.cells, other, None)
+        self.assertTrue(any(x.startswith("NOT LOADED: MB2 ") for x in f), f)
 
     def test_no_banks_seen_needs_an_ff_bank_in_the_files(self):
         none = mc.parse_banking(
