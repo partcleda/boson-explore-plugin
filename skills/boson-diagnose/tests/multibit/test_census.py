@@ -1,5 +1,6 @@
 """multibit_census on the hand-written fixture, against report_lib and SYN-802 text in
 the form boson prints them."""
+import json
 import subprocess
 import sys
 import tempfile
@@ -73,9 +74,43 @@ class AgainstBoson(unittest.TestCase):
         self.cells = mc.census([FIXTURE])["cells"]
 
     def test_report_lib_rows_are_read(self):
-        rl = mc.parse_report_lib(REPORT_LIB)
+        rl = mc.parse_report_lib(REPORT_LIB)["mb_fixture"]
         self.assertEqual(len(rl), 9)
-        self.assertEqual((rl["MB2"], rl["INV"]), ("sd", ""))
+        self.assertEqual((rl["MB2"], rl["INV"]), ({"sd"}, {""}))
+
+    def test_a_failed_report_lib_is_not_an_empty_library(self):
+        self.assertIsNone(mc.parse_report_lib("NOT RUN: invalid command name \"report_lib\"\n"))
+        f = mc.check(self.cells, None, None)
+        self.assertFalse(any(x.startswith("NOT LOADED") for x in f))
+
+    def test_same_cell_name_in_two_libraries_is_looked_up_by_library(self):
+        other = REPORT_LIB.replace("Library: mb_fixture", "Library: other_lib").replace(
+            "MB2    9.0000   5     sd", "MB2    9.0000   5     s").replace(
+            "MB8    34.0000  1     sd", "MB8    34.0000  1     s")
+        for text in (REPORT_LIB + "\n" + other, other + "\n" + REPORT_LIB):
+            f = mc.check(self.cells, mc.parse_report_lib(text), None)
+            self.assertTrue(any(x.startswith("DONT_USE IN SESSION: MB2 ") for x in f), f)
+        twice = REPORT_LIB + "\n" + REPORT_LIB.replace("MB2    9.0000   5     sd", "MB2    9.0000   5     s")
+        f = mc.check(self.cells, mc.parse_report_lib(twice), None)
+        self.assertTrue(any(x.startswith("AMBIGUOUS IN REPORT: MB2 ") for x in f), f)
+
+    def test_no_banks_seen_needs_an_ff_bank_in_the_files(self):
+        none = mc.parse_banking(
+            "Information: Would bank 0 of 4 flops; the design is unchanged (-report_only). (SYN-802)\n"
+            "  library declares no multi-bit ff_bank cells at all\n")
+        self.assertTrue(none["no_ff_bank_cells"])
+        only_other = [c for c in self.cells if c["model"] != "ff_bank"]
+        self.assertFalse(any(x.startswith("NO BANKS SEEN") for x in mc.check(only_other, None, none)))
+        self.assertTrue(any(x.startswith("NO BANKS SEEN") for x in mc.check(self.cells, None, none)))
+
+    def test_parenthesised_clock_is_the_same_edge(self):
+        import copy
+        from shape_census import read_tree
+        lib = read_tree(mc.read_text(FIXTURE)).children[0]
+        cell = copy.deepcopy(next(g for g in lib.children if g.head == "cell" and g.args[0] == "MB8"))
+        bank = next(g for g in cell.children if g.head == "ff_bank")
+        bank.attrs["clocked_on"] = "(" + bank.attrs["clocked_on"].strip('"') + ")"
+        self.assertTrue(mc.cell_info(cell, "l", FIXTURE)["falling_edge"])
 
     def test_banking_summary_is_read(self):
         b = mc.parse_banking("some log line\n" + BANKING)
@@ -107,7 +142,10 @@ class AgainstBoson(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("NOT LOADED: MB4S", r.stdout)
             summary = (d / "multibit_summary.json").read_text()
-            for name in list(mc.parse_report_lib(REPORT_LIB)) + ["MB4S", "mb_fixture"]:
+            boson = json.loads(summary)["boson"]
+            self.assertEqual((boson["cannot_use_cells"], boson["left_single_bit_flops"],
+                              boson["left_single_bit_reasons"]), (2, 5, 2))
+            for name in list(mc.parse_report_lib(REPORT_LIB)["mb_fixture"]) + ["MB4S", "mb_fixture"]:
                 self.assertNotIn(f'"{name}"', summary)
             self.assertNotIn("MB2ST", summary)
 

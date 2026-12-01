@@ -12,7 +12,8 @@ to look at first.
     multibit_census.py <libs...> --report-lib mb_debug/lib.rpt --boson-log mb_debug/banking.rpt
 
 --report-lib takes the output of boson's `report_lib` and reports multi-bit cells boson
-did not load, did not see as sequential, or holds as dont_use. --boson-log takes a log
+did not load, did not see as sequential, or holds as dont_use (each cell is looked up
+under its own library). --boson-log takes a log
 (or the redirected output) of `bank_multibit_flops -report_only` and compares the bank
 widths in its SYN-802 summary with the widths the Liberty files declare.
 `multibit_debug.tcl` writes both files.
@@ -73,7 +74,9 @@ def cell_info(cell, library: str, path: Path) -> dict | None:
         g.attrs.get("signal_type", "").startswith(SCAN_SIGNALS)
         or g.attrs.get("nextstate_type", "") in ("scan_in", "scan_enable")
         for g in walk(cell) if g.head == "pin")
-    clocked = state.attrs.get("clocked_on", "").replace(" ", "") if state else ""
+    clocked = state.attrs.get("clocked_on", "").replace(" ", "").strip('"') if state else ""
+    while clocked.startswith("(") and clocked.endswith(")"):
+        clocked = clocked[1:-1]
     return {
         "file": str(path), "library": library, "cell": cell.args[0] if cell.args else "", "line": cell.line,
         "model": model, "width": width, "scan": scan,
@@ -135,12 +138,18 @@ def flavors(cells: list[dict]) -> list[dict]:
             for f, n in sorted(singles.items())]
 
 
-def parse_report_lib(text: str) -> dict[str, str]:
-    """Cell name -> attribute letters, from boson's report_lib."""
-    out, in_table = {}, False
+def parse_report_lib(text: str) -> dict[str, dict[str, set[str]]] | None:
+    """Library -> cell -> the attribute letters boson's report_lib prints for it (more
+    than one entry when two sections of the same library disagree). None when the text
+    holds no cell table: the command failed or the file is not a report_lib output."""
+    out, library, in_table, tables = {}, "", False, 0
     for line in text.splitlines():
+        m = re.match(r"\s*Library:\s*(\S+)", line)
+        if m:
+            library, in_table = m.group(1), False
+            continue
         if re.match(r"\s*Cell\s+Area\s+Pins", line):
-            in_table = False
+            in_table, tables = False, tables + 1
             continue
         if set(line.strip()) == {"-"}:
             in_table = True
@@ -151,8 +160,18 @@ def parse_report_lib(text: str) -> dict[str, str]:
         if in_table:
             parts = line.split()
             if len(parts) >= 3:
-                out[parts[0]] = "".join(parts[3:])
-    return out
+                out.setdefault(library, {}).setdefault(parts[0], set()).add("".join(parts[3:]))
+    return out if tables else None
+
+
+def report_attrs(report_lib: dict, c: dict) -> set[str] | None:
+    """What report_lib says about one Liberty cell: its attribute strings, or None when
+    boson did not list it. A cell is looked up in its own library; when report_lib has
+    no section of that name, in every section."""
+    if c["library"] in report_lib:
+        return report_lib[c["library"]].get(c["cell"])
+    found = [lib[c["cell"]] for lib in report_lib.values() if c["cell"] in lib]
+    return set().union(*found) if found else None
 
 
 def parse_banking(text: str) -> dict | None:
@@ -192,23 +211,31 @@ def _indented(lines):
         yield line
 
 
-def check(cells: list[dict], report_lib: dict[str, str] | None, banking: dict | None) -> list[str]:
+def check(cells: list[dict], report_lib: dict | None, banking: dict | None) -> list[str]:
     findings = []
     multi = [c for c in cells if c["width"] != 1]
+    banned = set()                      # (library, cell) boson holds as dont_use
     if report_lib is not None:
         for c in multi:
-            attrs = report_lib.get(c["cell"])
-            if attrs is None:
+            seen = report_attrs(report_lib, c)
+            if seen is None:
                 findings.append(f"NOT LOADED: {c['cell']} ({c['model']}, {c['width']} bits, {c['file']}:{c['line']}) "
                                 "is in the Liberty file but not in boson's report_lib")
-            elif "s" not in attrs:
+                continue
+            if len(seen) > 1:
+                findings.append(f"AMBIGUOUS IN REPORT: {c['cell']} ({c['width']} bits) is listed more than once "
+                                "with different attributes; two loaded libraries share its name")
+            if any("d" in attrs for attrs in seen):
+                banned.add((c["library"], c["cell"]))
+            if all("s" not in attrs for attrs in seen):
                 findings.append(f"NOT SEQUENTIAL IN BOSON: {c['cell']} ({c['model']}, {c['width']} bits)")
-            elif "d" in attrs and not c["dont_use"]:
+            elif len(seen) == 1 and (c["library"], c["cell"]) in banned and not c["dont_use"]:
                 findings.append(f"DONT_USE IN SESSION: {c['cell']} ({c['width']} bits) is banned by a set_dont_use, "
                                 "not by the library")
     if banking is not None:
-        usable = [c for c in multi if c["model"] == "ff_bank" and not (c["dont_use"] or c["dont_touch"])
-                  and (report_lib is None or "d" not in report_lib.get(c["cell"], ""))]
+        banks = [c for c in multi if c["model"] == "ff_bank"]
+        usable = [c for c in banks if not (c["dont_use"] or c["dont_touch"])
+                  and (c["library"], c["cell"]) not in banned]
         for kind, key in (("non-scan", "mission_widths"), ("scan", "scan_widths")):
             want = sorted({c["width"] for c in usable if c["scan"] == (kind == "scan")})
             have = banking[key] or []
@@ -217,14 +244,19 @@ def check(cells: list[dict], report_lib: dict[str, str] | None, banking: dict | 
                 findings.append(f"WIDTH NOT USABLE: the Liberty files declare {kind} ff_bank cells of "
                                 f"{', '.join(map(str, missing))} bits, but boson lists {kind} bank widths "
                                 f"{', '.join(map(str, have)) or 'none'}")
-        if banking["no_ff_bank_cells"] and multi:
+        if banking["no_ff_bank_cells"] and banks:
             findings.append(f"NO BANKS SEEN: boson found no multi-bit ff_bank cell, but the Liberty files declare "
-                            f"{len(multi)} multi-bit cell(s); check which files the flow passes to read_liberty")
+                            f"{len(banks)}; check which files the flow passes to read_liberty")
         findings += [f"CANNOT USE: {line}" for line in banking["cannot_use"]]
     other = collections.Counter(c["model"] for c in multi if c["model"] != "ff_bank")
     for model, n in sorted(other.items()):
         findings.append(f"NOT AN FF_BANK: {n} multi-bit cell(s) are modelled as '{model}'; boson banks onto ff_bank cells")
     return findings
+
+
+def leading_count(lines: list[str]) -> int:
+    """The sum of the counts that start SYN-802's detail rows ("3 plain D flop ...")."""
+    return sum(int(m.group(1)) for m in (re.match(r"(\d+)\b", line) for line in lines) if m)
 
 
 def main() -> int:
@@ -260,6 +292,9 @@ def main() -> int:
               f"{', '.join(map(str, f['ff_bank_widths'])) or 'none of this flavor'}")
 
     report_lib = parse_report_lib(a.report_lib.read_text(errors="replace")) if a.report_lib else None
+    if a.report_lib and report_lib is None:
+        print(f"\n{a.report_lib}: no report_lib cell table found (the command did not run?); "
+              "the loaded-cell check is skipped")
     banking = parse_banking(a.boson_log.read_text(errors="replace")) if a.boson_log else None
     if a.boson_log and banking is None:
         print(f"\n{a.boson_log}: no SYN-802 summary found; run bank_multibit_flops -report_only")
@@ -284,7 +319,9 @@ def main() -> int:
         "flavors": fl,
         "boson": None if banking is None else {
             "mission_widths": banking["mission_widths"], "scan_widths": banking["scan_widths"],
-            "cannot_use": len(banking["cannot_use"]), "left_single_bit": len(banking["left_single_bit"])},
+            "cannot_use_cells": leading_count(banking["cannot_use"]),
+            "left_single_bit_flops": leading_count(banking["left_single_bit"]),
+            "left_single_bit_reasons": len(banking["left_single_bit"])},
         "findings": dict(collections.Counter(line.split(":")[0] for line in findings)),
     }
     (a.out / "multibit_summary.json").write_text(json.dumps(summary, indent=1))

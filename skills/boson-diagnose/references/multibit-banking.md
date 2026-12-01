@@ -58,7 +58,10 @@ It prints the multi-bit cells by model, width and flavor; for each single-bit
 flop flavor (scan or not, async clear and preset, clock edge) the `ff_bank`
 widths the library offers; boson's SYN-802 summary; and the findings. It exits
 1 when a check against boson finds something. Without the two `--` options it
-is a census of the files alone.
+is a census of the files alone. Each cell is looked up in `lib.rpt` under its
+own library. If `lib.rpt` holds no cell table (the command did not run), the
+census says so and skips the loaded-cell check instead of calling every cell
+missing.
 
 ## Read the result
 
@@ -66,10 +69,13 @@ Start with `inferencing.rpt` and `app_vars.rpt`.
 
 | you see | meaning | what to do |
 |---|---|---|
-| 0% of the bits in multi-bit cells, and `EXPERIMENTAL_multibit_banking` is `false` | banking never ran | `set_app_var multibit_banking true` before `compile` (banks at the end of every compile), or run `bank_multibit_flops` after it. Search the log for CMD-601 and CMD-101: a multi-bit option or command from another tool's script that boson did not know is the usual cause |
-| SYN-802 says the library declares no multi-bit ff_bank cells at all, and the census lists multi-bit cells | boson did not load them | compare the census's file list with the flow's `read_liberty` list; a `NOT LOADED` finding names each missing cell |
+| 0% of the bits in multi-bit cells, `EXPERIMENTAL_multibit_banking` is `false`, and the compile log has no SYN-802 line | banking never ran | `set_app_var multibit_banking true` before `compile` (banks at the end of every compile), or run `bank_multibit_flops` after it. Search the log for CMD-601 and CMD-101: a multi-bit option or command from another tool's script that boson did not know is the usual cause |
+| 0% of the bits in multi-bit cells, and the compile log has a SYN-802 line | the script ran `bank_multibit_flops` and it merged nothing | the setting does not matter here; read that SYN-802 summary and the rows below |
+| SYN-802 says the library declares no multi-bit ff_bank cells at all, and the census lists multi-bit `ff_bank` cells (finding `NO BANKS SEEN`) | boson did not load them | compare the census's file list with the flow's `read_liberty` list; a `NOT LOADED` finding names each missing cell |
+| SYN-802 says the library declares no multi-bit ff_bank cells at all, and the census lists multi-bit cells of other models only | boson loaded them; their model is the limit | see `NOT AN FF_BANK` below |
 | finding `NOT LOADED` | the cell is in the Liberty file but not in `report_lib` | the file was not read, or boson dropped the cell: read the `read_liberty` messages for that file. Report it |
 | finding `NOT SEQUENTIAL IN BOSON` | boson loaded the cell but did not recognise a register in it | report it with the cell's model from the census |
+| finding `AMBIGUOUS IN REPORT` | two loaded libraries have the same library name and list the cell with different attributes | the census cannot tell which one the flow uses; check each library's `dont_use` for that cell by hand |
 | finding `DONT_USE IN SESSION` | a `set_dont_use` of the script bans the bank cell | `report_dont_use -verbose` names the pattern; remove it or narrow it |
 | finding `WIDTH NOT USABLE` | the Liberty files declare `ff_bank` cells of a width boson does not list as a bank width | the matching `CANNOT USE` line gives boson's reason. Report it |
 | finding `CANNOT USE` / `NOT AN FF_BANK` | multi-bit cells boson sees but cannot bank onto: a multi-bit `statetable` with no `ff_bank`, one `ff` group per bit, a scan layout it cannot resolve, a pin with no role | not fixable in the script. Report the reason and the counts (they are in `multibit_summary.json`) |
@@ -106,7 +112,8 @@ flops left single-bit by reason. Then each finding with its count.
 
 The reports name library cells and design instances, so they stay on the
 user's machine. `multibit_summary.json` holds counts only (models, widths,
-flavors, finding kinds; no library, cell, pin or instance names) and can be
+flavors, finding kinds, and from SYN-802 the cells boson cannot use and the
+flops left single-bit; no library, cell, pin or instance names) and can be
 shared as it is. Anything else for partcl goes through the journal debug's
 anonymizer ([privacy.md](privacy.md)). Never send anything without the user's
 explicit yes.

@@ -4,11 +4,12 @@ argument-hint: <lib files...> [mb_debug directory from multibit_debug.tcl]
 ---
 
 Run the `boson-diagnose` skill's multi-bit banking method
-(`references/multibit-banking.md`). If there is no `mb_debug/` directory yet,
-give the user the one line to source `multibit_debug.tcl` in their boson
-session after `compile` (it changes nothing in the session), and wait for the
-directory. Then run `multibit_census.py` on the Liberty files below with
-`--report-lib` and `--boson-log` pointing into it. Report the bits held in
+(`references/multibit-banking.md`). Use an existing `mb_debug/` directory only
+when the user confirms it comes from the compile being diagnosed. Otherwise
+give them the one line to source `multibit_debug.tcl` in their boson session
+after that `compile` (it changes nothing in the session), and wait for fresh
+reports. Then run `multibit_census.py` on the Liberty files below with
+`--report-lib` and `--boson-log` pointing into that directory. Report the bits held in
 multi-bit cells today, the flops banking would merge, the flops left
 single-bit by reason, and every finding with its count. Say which of the
 three causes applies: banking never ran, the library's multi-bit cells are
