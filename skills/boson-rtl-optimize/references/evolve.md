@@ -189,6 +189,10 @@ boson steer .boson-session exec exit
   frozen `setup.tcl`; scores do not depend on which session produced them.
 - For parallel evaluations, start one session per GPU share, each with
   its own control directory.
+- An SDC that inspects objects as it runs (`sizeof_collection`,
+  `foreach_in_collection`, `get_object_name`) cannot be read before a
+  design exists. Drop the `read_sdc` and pass `-sdc design.sdc` to the
+  `compile` in the proc; it replaces the previous candidate's constraints.
 - When candidates are different blocks with their own SDC, make the proc
   start with `reset_design` and pass `-sdc` to `compile`. `reset_design`
   keeps the libraries and clears the design, its constraints and
