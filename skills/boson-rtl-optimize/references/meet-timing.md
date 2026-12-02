@@ -54,7 +54,7 @@ report_timing -format json -max_paths 10 -file timing.json
 ```
 
 Compile every candidate in that one session: a `compile` replaces the
-previous design and keeps the libraries and the SDC the session read, so
+previous design and keeps the libraries the session read, so
 only the first probe pays for reading them
 ([evolve.md](evolve.md), "Keep one boson session for the whole loop").
 

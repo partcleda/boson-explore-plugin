@@ -31,8 +31,8 @@ Both read paths back to source with boson's native RTL traceback:
    steps), and say which flow produced each number.
 6. When the question is whether a deep path is the RTL's fault or boson's,
    run `boson-diagnose` (minimal repro) before editing.
-7. **Keep one boson session for the loop.** Read the libraries and the SDC
-   once and send that session every candidate, instead of starting a boson
+7. **Keep one boson session for the loop.** Read the libraries once and
+   send that session every candidate, instead of starting a boson
    process per candidate: with a large Liberty set the reads are most of a
    small block's run. [references/evolve.md](references/evolve.md)
    ("Keep one boson session for the whole loop") has the setup script and
