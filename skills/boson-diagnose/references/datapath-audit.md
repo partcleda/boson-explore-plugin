@@ -242,3 +242,9 @@ Fill in the skill's feedback section (see SKILL.md). Coverage for this method:
 ```sh
 python3 $F coverage paths=<n> path_cells_matched=<matched>/<candidates> arithmetic_attributed=<a>/<mapped>
 ```
+
+### Find unused bitwise inputs offline
+
+Run `python3 scripts/datapath/bitwise_support.py SNAPSHOT/stages/STAGE.js` from the skill directory on a datapath compiler stage. Start with the final sweep, then inspect earlier stages to locate where a witness appears. The JSON report identifies the root, gates, boundary node IDs, and unused nodes. In each expression, integers index the ordered `leaves` array. A witness means that varying the reported input alone never changes the root value, including for four-state inputs. Shared intermediate gates may have other readers.
+
+The search covers connected cuts of up to four equal-width AND, OR, XOR, XNOR, or NOT gates with two to four distinct boundary nodes. It follows same-width wires and stops at width changes and inverted edges. Each lane uses the same truth table. Use mapped timing and area to evaluate a candidate rewrite.
