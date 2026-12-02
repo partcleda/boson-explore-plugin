@@ -126,24 +126,143 @@ something different is not a result.
 ## Running boson
 
 Verify flags with `help <cmd>` in the boson shell, including
-`help report_timing rtl` and `help report_timing json`. Run the same script
-for every candidate in its own output directory
-(`boson --no-color -f eval.tcl > boson.log`), retaining the report files with
-the candidate commit and frozen input hashes:
+`help report_timing rtl` and `help report_timing json`.
+
+### Keep one boson session for the whole loop
+
+Reading the Liberty set, starting the GPU and timing the library's
+arithmetic structures cost the same for every candidate. A boson process
+per candidate pays them every time, and with a large Liberty set they are
+most of a small block's run. Read the libraries and the SDC once, in one
+session, and send that session each candidate: a `compile` without `-sdc`
+replaces the previous design and keeps the libraries and the constraints.
+A candidate compiled this way gets the same netlist and timing as in a
+process of its own (`help design_loop` in the boson shell is the
+reference; a release without that page still keeps the libraries and the
+SDC this way).
+
+Freeze `setup.tcl` with the other inputs. It names the libraries and
+defines two procs, and runs no boson command itself: one proc reads what
+the candidates share, the other scores a candidate:
 
 ```tcl
-foreach lib $LIBS { read_liberty $lib }
-compile rtl/a.sv rtl/b.sv -top TOP -sdc design.sdc -effort medium
-# repair_timing -setup                         ;# optional extra repair; freeze the choice
-update_timing
-if {[report_timing_status -quiet] ne "complete"} { error "Timing did not complete" }
-puts [report_qor]                ;# setup WNS / TNS -> Fmax
-puts [report_timing -format rtl -max_paths 10]
-report_timing -format json -max_paths 10 -file timing.json
-puts [report_area]               ;# total cell area
-puts [report_power -vcd sim.vcd] ;# add -vcd_rtl if the VCD names RTL signals
-write_verilog netlist.v
+set LIBS {cells.lib macros.lib}
+proc load_inputs {} {
+    foreach lib $::LIBS { read_liberty $lib }
+    read_sdc design.sdc
+}
+proc score {out args} {                        ;# args: the candidate's RTL files
+    file mkdir $out
+    compile {*}$args -top TOP -effort medium
+    # repair_timing -setup                     ;# optional extra repair; freeze the choice
+    update_timing
+    if {[report_timing_status -quiet] ne "complete"} { error "Timing did not complete" }
+    write_sdc $out/constraints.sdc             ;# what this candidate was timed under
+    redirect $out/qor.rpt {report_qor}         ;# setup WNS / TNS -> Fmax
+    redirect $out/timing.rtl.rpt {report_timing -format rtl -max_paths 10}
+    report_timing -format json -max_paths 10 -file $out/timing.json
+    redirect $out/area.rpt {report_area}       ;# total cell area
+    # power objective: the candidate's own VCD; add -vcd_rtl if it names RTL signals
+    redirect $out/power.rpt {report_power -vcd $out/sim.vcd}
+    write_verilog $out/netlist.v
+}
 ```
+
+Start the session once, score every candidate through it, and stop it
+when the loop ends:
+
+```sh
+boson --no-color --strict --control .boson-session > session.log 2>&1 &
+session=$!
+until boson steer .boson-session hello > /dev/null 2>&1; do
+    kill -0 $session 2> /dev/null || { cat session.log; exit 1; }   # boson did not start
+    sleep 1
+done
+boson steer .boson-session --timeout 3600 exec 'source setup.tcl; load_inputs' --wait
+mkdir -p runs                                  # the shell opens runs/<sha>.json before boson runs
+boson steer .boson-session --timeout 3600 exec 'score runs/<sha> rtl/a.sv rtl/b.sv' --wait > runs/<sha>.json
+boson steer .boson-session exec exit
+```
+
+- `--control` needs a directory that does not exist yet, somewhere only
+  you can create files (the working tree, not a shared `/tmp`): `boson
+  steer` talks to whatever listens there. A session started with no
+  script waits for requests and runs them in the order sent, one at a
+  time.
+- **Keep the reads inside `load_inputs`, and go on only when that request
+  succeeded.** A read that fails inside a proc fails the request. A
+  command that fails at the top level of a sourced file is only reported
+  in the output: the rest of the file runs and the request still says
+  `succeeded`, even when a library did not load.
+- **`--strict` makes a bad constraint fail the compile.** Without it, a
+  constraint boson cannot apply is skipped with a warning and every
+  candidate is scored under the rest, in a session as in a script. Score
+  iteration 0 in the `--strict` session first. If it fails on the SDC, the
+  frozen SDC has constraints boson cannot apply: tell the user which. With
+  their OK, freeze a copy of the SDC without exactly those constraints and
+  name the copy in `setup.tcl`. Then stop the session, start a new
+  `--strict` one (the old one still holds the original constraints) and
+  score iteration 0 again. Record the copy's hash as the loop's SDC. Do not drop
+  `--strict` instead: a later candidate that loses another constraint,
+  for example by renaming a register an exception names, would then be
+  scored without it and still enter the ranking.
+- Do not pass `-sdc` to `compile` for a constraint file the session has
+  already read. Current boson sources the file again and adds its
+  constraints to the session's; older releases replace them.
+- **An SDC that inspects objects as it runs** (`sizeof_collection`,
+  `foreach_in_collection`, `get_object_name`) cannot be read before a
+  design exists, and it has to run again for every candidate: a rewrite
+  can change the objects it finds, and constraints kept from the baseline
+  would miss them. Leave it out of `load_inputs`, make `score` start with
+  `reset_design`, and pass `-sdc design.sdc` to every `compile`.
+  `reset_design` keeps the libraries and clears the previous candidate's
+  constraints, so this is the same in every release. It also clears
+  design-scoped settings such as `set_dont_use`: repeat those in `score`
+  after it.
+- **Compare each candidate's `constraints.sdc` with iteration 0's.**
+  `write_sdc` lists every constraint the candidate was timed under.
+  `--strict` catches a constraint boson could not apply. It cannot catch
+  one the SDC never issued, for example a `set_max_delay` inside
+  `if {[sizeof_collection ...] > 0}` after a rewrite renamed the registers
+  the query selects. This holds in a process per candidate too. A
+  candidate with fewer commands of any kind than iteration 0 was not
+  scored on the same terms: keep it out of the ranking until the note
+  says which constraint went and why the candidate no longer needs it.
+- `exec ... --wait` prints one JSON record: `state` (`succeeded` or
+  `failed`), the Tcl `result` (the error text when it failed), and
+  clipped `stdout`. It exits nonzero when the command failed. Score only
+  from the report files of a `succeeded` request.
+- A `--timeout` that expires does not cancel the compile. Read
+  `boson steer .boson-session result <id>` before sending the candidate
+  again, or it is scored twice.
+- A failed candidate needs no cleanup: the next `compile` replaces
+  whatever it left.
+- Iteration 0 scored twice in the session must give identical reports. If
+  the session dies (check `session.log`), start a new one with the same
+  frozen `setup.tcl`; scores do not depend on which session produced them.
+- For parallel evaluations, start one session per GPU share, each with
+  its own control directory.
+- When candidates are different blocks with their own SDC, make the proc
+  start with `reset_design` and pass that block's SDC to `compile -sdc`.
+  Without `reset_design`, current boson keeps the earlier blocks'
+  constraints too. `reset_design`
+  keeps the libraries and clears the design, its constraints and
+  design-scoped settings such as `set_dont_use`, so repeat those in the
+  proc. Units set with `set_units` in one block's SDC stay for the blocks
+  after it: when the SDCs do not all use the same units, state `set_units`
+  in each.
+
+Use one process per candidate (`boson --no-color -f eval.tcl > boson.log`,
+the same reads followed by the proc's body) only when the installed boson
+has no `boson steer` (`boson steer --help` fails), or when each candidate
+must run on another machine. Then keep boson's caches on storage every run
+sees: `help lib_cache` for the Liberty cache, and a persistent
+`$XDG_CACHE_HOME` (default `~/.cache`) for the rest. A container that
+starts with an empty home rebuilds them in every run. A run that spent a
+third or more of its time reading libraries ends with a `SYS-121` note:
+treat it as the signal to switch to one session.
+
+### What the flow measures
 
 - `compile` maps once and runs setup, design-rule and clock-gating hold
   repair; no `-effort` is the same as `-effort medium`. An extra
