@@ -157,6 +157,7 @@ proc score {out args} {                        ;# args: the candidate's RTL file
     # repair_timing -setup                     ;# optional extra repair; freeze the choice
     update_timing
     if {[report_timing_status -quiet] ne "complete"} { error "Timing did not complete" }
+    write_sdc $out/constraints.sdc             ;# what this candidate was timed under
     redirect $out/qor.rpt {report_qor}         ;# setup WNS / TNS -> Fmax
     redirect $out/timing.rtl.rpt {report_timing -format rtl -max_paths 10}
     report_timing -format json -max_paths 10 -file $out/timing.json
@@ -194,8 +195,10 @@ boson steer .boson-session exec exit
   candidate is scored under the rest, in a session as in a script. Score
   iteration 0 in the `--strict` session first. If it fails on the SDC, the
   frozen SDC has constraints boson cannot apply: tell the user which. With
-  their OK, freeze a copy of the SDC without exactly those constraints,
-  keep `--strict`, and score iteration 0 again with the copy. Do not drop
+  their OK, freeze a copy of the SDC without exactly those constraints and
+  name the copy in `setup.tcl`. Then stop the session, start a new
+  `--strict` one (the old one still holds the original constraints) and
+  score iteration 0 again. Record the copy's hash as the loop's SDC. Do not drop
   `--strict` instead: a later candidate that loses another constraint,
   for example by renaming a register an exception names, would then be
   scored without it and still enter the ranking.
@@ -212,6 +215,15 @@ boson steer .boson-session exec exit
   constraints, so this is the same in every release. It also clears
   design-scoped settings such as `set_dont_use`: repeat those in `score`
   after it.
+- **Compare each candidate's `constraints.sdc` with iteration 0's.**
+  `write_sdc` lists every constraint the candidate was timed under.
+  `--strict` catches a constraint boson could not apply. It cannot catch
+  one the SDC never issued, for example a `set_max_delay` inside
+  `if {[sizeof_collection ...] > 0}` after a rewrite renamed the registers
+  the query selects. This holds in a process per candidate too. A
+  candidate with fewer commands of any kind than iteration 0 was not
+  scored on the same terms: keep it out of the ranking until the note
+  says which constraint went and why the candidate no longer needs it.
 - `exec ... --wait` prints one JSON record: `state` (`succeeded` or
   `failed`), the Tcl `result` (the error text when it failed), and
   clipped `stdout`. It exits nonzero when the command failed. Score only
