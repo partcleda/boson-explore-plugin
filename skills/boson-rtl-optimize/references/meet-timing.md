@@ -53,6 +53,11 @@ report_timing -format rtl -max_paths 10 -file timing.rtl
 report_timing -format json -max_paths 10 -file timing.json
 ```
 
+Compile every candidate in that one session: a `compile` replaces the
+previous design and keeps the libraries and the SDC the session read, so
+only the first probe pays for reading them
+([evolve.md](evolve.md), "Keep one boson session for the whole loop").
+
 Save outputs in a separate directory for each candidate. Read
 `timing.json`: validate `schema_version`, `timing_complete` and `warnings`,
 then inspect `paths[].start_rtl`, `end_rtl` and `points[].rtl`. Follow the

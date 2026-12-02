@@ -31,7 +31,14 @@ Both read paths back to source with boson's native RTL traceback:
    steps), and say which flow produced each number.
 6. When the question is whether a deep path is the RTL's fault or boson's,
    run `boson-diagnose` (minimal repro) before editing.
-7. **Ask boson first.** For any command, flag or error, search boson's own
+7. **Keep one boson session for the loop.** Read the libraries and the SDC
+   once and send that session every candidate, instead of starting a boson
+   process per candidate: with a large Liberty set the reads are most of a
+   small block's run. [references/evolve.md](references/evolve.md)
+   ("Keep one boson session for the whole loop") has the setup script and
+   the `boson steer` commands; `help design_loop` in the boson shell is the
+   reference.
+8. **Ask boson first.** For any command, flag or error, search boson's own
    help — `help search <words>`, then `help <command>`, and `help
    <MESSAGE-ID>` for any error's ID — before concluding boson lacks it.
    The full ladder is the `boson-help` skill.
