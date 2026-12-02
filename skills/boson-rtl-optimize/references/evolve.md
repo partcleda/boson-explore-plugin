@@ -140,12 +140,16 @@ compiled this way gets the same netlist and timing as in a process of its
 own (`help design_loop` in the boson shell is the reference; a release
 without that page still keeps the libraries and the SDC this way).
 
-Freeze `setup.tcl` with the other inputs. It reads what the candidates
-share and defines the scoring proc:
+Freeze `setup.tcl` with the other inputs. It names the libraries and
+defines two procs, and runs no boson command itself: one proc reads what
+the candidates share, the other scores a candidate:
 
 ```tcl
-foreach lib $LIBS { read_liberty $lib }
-read_sdc design.sdc
+set LIBS {cells.lib macros.lib}
+proc load_inputs {} {
+    foreach lib $::LIBS { read_liberty $lib }
+    read_sdc design.sdc
+}
 proc score {out args} {                        ;# args: the candidate's RTL files
     file mkdir $out
     compile {*}$args -top TOP -effort medium
@@ -168,7 +172,7 @@ when the loop ends:
 ```sh
 boson --no-color --control .boson-session > session.log 2>&1 &
 until boson steer .boson-session hello > /dev/null 2>&1; do sleep 1; done
-boson steer .boson-session --timeout 3600 exec 'source setup.tcl' --wait
+boson steer .boson-session --timeout 3600 exec 'source setup.tcl; load_inputs' --wait
 boson steer .boson-session --timeout 3600 exec 'score runs/<sha> rtl/a.sv rtl/b.sv' --wait > runs/<sha>.json
 boson steer .boson-session exec exit
 ```
@@ -178,13 +182,11 @@ boson steer .boson-session exec exit
   steer` talks to whatever listens there. A session started with no
   script waits for requests and runs them in the order sent, one at a
   time.
-- **Check the setup request before scoring anything.** A command that
-  fails inside a sourced file is reported in the record's `stderr` and the
-  rest of the file still runs, so the record says `succeeded` even when a
-  library did not load. Go on only when the setup record's `stderr` is
-  empty. (`boson --strict --control ...` makes the source stop and fail
-  instead, but `--strict` also turns SDC warnings such as an unmatched
-  pattern into errors: use it only if the frozen flow does.)
+- **Keep the reads inside `load_inputs`, and go on only when that request
+  succeeded.** A read that fails inside a proc fails the request. A
+  command that fails at the top level of a sourced file is only reported
+  in the output: the rest of the file runs and the request still says
+  `succeeded`, even when a library did not load.
 - `exec ... --wait` prints one JSON record: `state` (`succeeded` or
   `failed`), the Tcl `result` (the error text when it failed), and
   clipped `stdout`. It exits nonzero when the command failed. Score only
