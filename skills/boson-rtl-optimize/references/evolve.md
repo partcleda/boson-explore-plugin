@@ -173,7 +173,11 @@ when the loop ends:
 
 ```sh
 boson --no-color --strict --control .boson-session > session.log 2>&1 &
-until boson steer .boson-session hello > /dev/null 2>&1; do sleep 1; done
+session=$!
+until boson steer .boson-session hello > /dev/null 2>&1; do
+    kill -0 $session 2> /dev/null || { cat session.log; exit 1; }   # boson did not start
+    sleep 1
+done
 boson steer .boson-session --timeout 3600 exec 'source setup.tcl; load_inputs' --wait
 mkdir -p runs                                  # the shell opens runs/<sha>.json before boson runs
 boson steer .boson-session --timeout 3600 exec 'score runs/<sha> rtl/a.sv rtl/b.sv' --wait > runs/<sha>.json
