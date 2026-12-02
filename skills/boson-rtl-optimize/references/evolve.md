@@ -137,7 +137,8 @@ most of a small block's run. Read the libraries and the SDC once, in one
 session, and send that session each candidate: a `compile` replaces the
 previous design and keeps the libraries and the constraints. A candidate
 compiled this way gets the same netlist and timing as in a process of its
-own (`help design_loop` in the boson shell is the reference).
+own (`help design_loop` in the boson shell is the reference; a release
+without that page still keeps the libraries and the SDC this way).
 
 Freeze `setup.tcl` with the other inputs. It reads what the candidates
 share and defines the scoring proc:
@@ -201,8 +202,8 @@ boson steer .boson-session exec exit
 
 Use one process per candidate (`boson --no-color -f eval.tcl > boson.log`,
 the same reads followed by the proc's body) only when the installed boson
-has no `help design_loop` or no `boson steer`, or when each candidate must
-run on another machine. Then keep boson's caches on storage every run
+has no `boson steer` (`boson steer --help` fails), or when each candidate
+must run on another machine. Then keep boson's caches on storage every run
 sees: `help lib_cache` for the Liberty cache, and a persistent
 `$XDG_CACHE_HOME` (default `~/.cache`) for the rest. A container that
 starts with an empty home rebuilds them in every run. A run that spent a
