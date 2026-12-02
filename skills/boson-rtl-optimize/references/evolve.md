@@ -174,6 +174,7 @@ when the loop ends:
 boson --no-color --strict --control .boson-session > session.log 2>&1 &
 until boson steer .boson-session hello > /dev/null 2>&1; do sleep 1; done
 boson steer .boson-session --timeout 3600 exec 'source setup.tcl; load_inputs' --wait
+mkdir -p runs                                  # the shell opens runs/<sha>.json before boson runs
 boson steer .boson-session --timeout 3600 exec 'score runs/<sha> rtl/a.sv rtl/b.sv' --wait > runs/<sha>.json
 boson steer .boson-session exec exit
 ```
@@ -192,17 +193,25 @@ boson steer .boson-session exec exit
   constraint boson cannot apply is skipped with a warning and every
   candidate is scored under the rest, in a session as in a script. Score
   iteration 0 in the `--strict` session first. If it fails on the SDC, the
-  frozen SDC has constraints boson skips: tell the user which, and only
-  with their OK drop `--strict` and score without them.
+  frozen SDC has constraints boson cannot apply: tell the user which. With
+  their OK, freeze a copy of the SDC without exactly those constraints,
+  keep `--strict`, and score iteration 0 again with the copy. Do not drop
+  `--strict` instead: a later candidate that loses another constraint,
+  for example by renaming a register an exception names, would then be
+  scored without it and still enter the ranking.
 - Do not pass `-sdc` to `compile` for a constraint file the session has
   already read. Current boson sources the file again and adds its
-  constraints to the session's; older releases replace them. The
-  exception is an SDC that inspects objects as it runs
-  (`sizeof_collection`, `foreach_in_collection`, `get_object_name`), which
-  cannot be read before a design exists: drop the `read_sdc`, and read
-  `help compile` for what `-sdc` does in the installed release. Where the
-  file adds to the session's constraints, pass it to the first compile
-  only; where it replaces them, pass it to every compile.
+  constraints to the session's; older releases replace them.
+- **An SDC that inspects objects as it runs** (`sizeof_collection`,
+  `foreach_in_collection`, `get_object_name`) cannot be read before a
+  design exists, and it has to run again for every candidate: a rewrite
+  can change the objects it finds, and constraints kept from the baseline
+  would miss them. Leave it out of `load_inputs`, make `score` start with
+  `reset_design`, and pass `-sdc design.sdc` to every `compile`.
+  `reset_design` keeps the libraries and clears the previous candidate's
+  constraints, so this is the same in every release. It also clears
+  design-scoped settings such as `set_dont_use`: repeat those in `score`
+  after it.
 - `exec ... --wait` prints one JSON record: `state` (`succeeded` or
   `failed`), the Tcl `result` (the error text when it failed), and
   clipped `stdout`. It exits nonzero when the command failed. Score only
