@@ -173,9 +173,18 @@ boson steer .boson-session --timeout 3600 exec 'score runs/<sha> rtl/a.sv rtl/b.
 boson steer .boson-session exec exit
 ```
 
-- `--control` needs a directory that does not exist yet. A session
-  started with no script waits for requests and runs them in the order
-  sent, one at a time.
+- `--control` needs a directory that does not exist yet, somewhere only
+  you can create files (the working tree, not a shared `/tmp`): `boson
+  steer` talks to whatever listens there. A session started with no
+  script waits for requests and runs them in the order sent, one at a
+  time.
+- **Check the setup request before scoring anything.** A command that
+  fails inside a sourced file is reported in the record's `stderr` and the
+  rest of the file still runs, so the record says `succeeded` even when a
+  library did not load. Go on only when the setup record's `stderr` is
+  empty. (`boson --strict --control ...` makes the source stop and fail
+  instead, but `--strict` also turns SDC warnings such as an unmatched
+  pattern into errors: use it only if the frozen flow does.)
 - `exec ... --wait` prints one JSON record: `state` (`succeeded` or
   `failed`), the Tcl `result` (the error text when it failed), and
   clipped `stdout`. It exits nonzero when the command failed. Score only
@@ -198,7 +207,9 @@ boson steer .boson-session exec exit
   start with `reset_design` and pass `-sdc` to `compile`. `reset_design`
   keeps the libraries and clears the design, its constraints and
   design-scoped settings such as `set_dont_use`, so repeat those in the
-  proc.
+  proc. Units set with `set_units` in one block's SDC stay for the blocks
+  after it: when the SDCs do not all use the same units, state `set_units`
+  in each.
 
 Use one process per candidate (`boson --no-color -f eval.tcl > boson.log`,
 the same reads followed by the proc's body) only when the installed boson
