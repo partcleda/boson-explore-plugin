@@ -133,25 +133,27 @@ Verify flags with `help <cmd>` in the boson shell, including
 Reading the Liberty set, starting the GPU and timing the library's
 arithmetic structures cost the same for every candidate. A boson process
 per candidate pays them every time, and with a large Liberty set they are
-most of a small block's run. Read the libraries once, in one session, and
-send that session each candidate: a `compile` replaces the previous design
-and keeps the libraries. A candidate compiled this way gets the same
-netlist and timing as in a process of its own (`help design_loop` in the
-boson shell is the reference; a release without that page still keeps the
-libraries this way).
+most of a small block's run. Read the libraries and the SDC once, in one
+session, and send that session each candidate: a `compile` without `-sdc`
+replaces the previous design and keeps the libraries and the constraints.
+A candidate compiled this way gets the same netlist and timing as in a
+process of its own (`help design_loop` in the boson shell is the
+reference; a release without that page still keeps the libraries and the
+SDC this way).
 
 Freeze `setup.tcl` with the other inputs. It names the libraries and
-defines two procs, and runs no boson command itself: one proc reads the
-libraries, the other scores a candidate:
+defines two procs, and runs no boson command itself: one proc reads what
+the candidates share, the other scores a candidate:
 
 ```tcl
 set LIBS {cells.lib macros.lib}
-proc load_libraries {} {
+proc load_inputs {} {
     foreach lib $::LIBS { read_liberty $lib }
+    read_sdc design.sdc
 }
 proc score {out args} {                        ;# args: the candidate's RTL files
     file mkdir $out
-    compile {*}$args -top TOP -sdc design.sdc -effort medium
+    compile {*}$args -top TOP -effort medium
     # repair_timing -setup                     ;# optional extra repair; freeze the choice
     update_timing
     if {[report_timing_status -quiet] ne "complete"} { error "Timing did not complete" }
@@ -169,9 +171,9 @@ Start the session once, score every candidate through it, and stop it
 when the loop ends:
 
 ```sh
-boson --no-color --control .boson-session > session.log 2>&1 &
+boson --no-color --strict --control .boson-session > session.log 2>&1 &
 until boson steer .boson-session hello > /dev/null 2>&1; do sleep 1; done
-boson steer .boson-session --timeout 3600 exec 'source setup.tcl; load_libraries' --wait
+boson steer .boson-session --timeout 3600 exec 'source setup.tcl; load_inputs' --wait
 boson steer .boson-session --timeout 3600 exec 'score runs/<sha> rtl/a.sv rtl/b.sv' --wait > runs/<sha>.json
 boson steer .boson-session exec exit
 ```
@@ -181,16 +183,26 @@ boson steer .boson-session exec exit
   steer` talks to whatever listens there. A session started with no
   script waits for requests and runs them in the order sent, one at a
   time.
-- **Keep the reads inside `load_libraries`, and go on only when that
-  request succeeded.** A read that fails inside a proc fails the request.
-  A command that fails at the top level of a sourced file is only reported
+- **Keep the reads inside `load_inputs`, and go on only when that request
+  succeeded.** A read that fails inside a proc fails the request. A
+  command that fails at the top level of a sourced file is only reported
   in the output: the rest of the file runs and the request still says
   `succeeded`, even when a library did not load.
-- **Give the SDC to every `compile` with `-sdc`.** A constraint that
-  errors then fails the compile, and with it the request. `read_sdc`
-  reports the error and applies the rest: a batch script shows that in its
-  exit status, a request does not, and the candidate would be scored under
-  partial constraints. Reading the SDC again is a small part of a compile.
+- **`--strict` makes a bad constraint fail the compile.** Without it, a
+  constraint boson cannot apply is skipped with a warning and every
+  candidate is scored under the rest, in a session as in a script. Score
+  iteration 0 in the `--strict` session first. If it fails on the SDC, the
+  frozen SDC has constraints boson skips: tell the user which, and only
+  with their OK drop `--strict` and score without them.
+- Do not pass `-sdc` to `compile` for a constraint file the session has
+  already read. Current boson sources the file again and adds its
+  constraints to the session's; older releases replace them. The
+  exception is an SDC that inspects objects as it runs
+  (`sizeof_collection`, `foreach_in_collection`, `get_object_name`), which
+  cannot be read before a design exists: drop the `read_sdc`, and read
+  `help compile` for what `-sdc` does in the installed release. Where the
+  file adds to the session's constraints, pass it to the first compile
+  only; where it replaces them, pass it to every compile.
 - `exec ... --wait` prints one JSON record: `state` (`succeeded` or
   `failed`), the Tcl `result` (the error text when it failed), and
   clipped `stdout`. It exits nonzero when the command failed. Score only
@@ -206,7 +218,9 @@ boson steer .boson-session exec exit
 - For parallel evaluations, start one session per GPU share, each with
   its own control directory.
 - When candidates are different blocks with their own SDC, make the proc
-  start with `reset_design` and take the SDC as an argument. `reset_design`
+  start with `reset_design` and pass that block's SDC to `compile -sdc`.
+  Without `reset_design`, current boson keeps the earlier blocks'
+  constraints too. `reset_design`
   keeps the libraries and clears the design, its constraints and
   design-scoped settings such as `set_dont_use`, so repeat those in the
   proc. Units set with `set_units` in one block's SDC stay for the blocks
