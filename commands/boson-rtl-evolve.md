@@ -6,7 +6,7 @@ argument-hint: --rtl files --top name --sdc file --objective fmax|area|power [--
 Run the `boson-rtl-optimize` skill in evolve mode (`references/evolve.md`) on the arguments below. Freeze the SDC,
 the clock and the flow script, and score the original RTL first. Then
 iterate: one hypothesis per candidate, each committed, gated (lint, formal
-equivalence, lockstep co-simulation with directed corners) and scored by
+equivalence with boson's `check_equivalence` from reset, lockstep co-simulation with directed corners) and scored by
 boson, with a ledger row per candidate. Stay within the budget. Declare
 the final as an explicit commit, rerun it, sign it off, and report it in
 the skill's format.

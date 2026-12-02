@@ -24,8 +24,11 @@ Both read paths back to source with boson's native RTL traceback:
 2. **Work on a branch with a clean tree.** Every iteration ends in a diff the
    user can read.
 3. **Never change behaviour silently.** A pipeline stage or any latency,
-   port or reset change needs the user's explicit OK. Say plainly what was
-   verified (tests, lint, equivalence) and what was not.
+   port or reset change needs the user's explicit OK. Prove every edit
+   that should keep behaviour with boson's `check_equivalence` (see
+   [references/evolve.md](references/evolve.md#formal-equivalence-with-boson)),
+   and say plainly what was verified (tests, lint, equivalence) and what
+   was not.
 4. **One change per scored run**, so each result is attributable.
 5. **Confirm the winner in the target flow** (the baseline effort and
    steps), and say which flow produced each number.

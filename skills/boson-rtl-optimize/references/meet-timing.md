@@ -25,8 +25,15 @@ You are going to change the design, so the rules come first.
    the user can read.
 5. **Verify beyond timing.** If the project has a testbench, lint, or
    simulation command, run it after every accepted edit (ask for the
-   command if you don't know it). boson checks timing, not function; say
-   plainly that no equivalence check was run unless one was.
+   command if you don't know it). boson's timing says nothing about
+   function, but boson can check it: for an edit that keeps cycle-level
+   behaviour (rule 3's restructure and retime steps), prove it with
+   `check_equivalence` against the previous revision, wrapped to start
+   from reset, as in evolve mode's
+   [Formal equivalence with boson](evolve.md#formal-equivalence-with-boson).
+   Report EQUIVALENT, NOT_EQUIVALENT or UNKNOWN as it printed. A pipeline
+   stage changes latency, so it can't pass; say so instead. Say plainly
+   that no equivalence check was run unless one was.
 6. **Confirm in the target flow.** Probe at the flow's own effort (the
    probe defaults to `-effort medium`, the standard compile), so the number
    you iterate on is the number you ship. Re-run the accepted change exactly
