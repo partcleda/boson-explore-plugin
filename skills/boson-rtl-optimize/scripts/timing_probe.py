@@ -112,7 +112,7 @@ def main() -> int:
     sdc.write_text(f"create_clock -name clk -period {a.period_ns:g} [get_ports {a.clock_port}]\n" + (a.sdc_extra.read_text() if a.sdc_extra else ""))
     gflags = " ".join(f"-G {g}" for g in a.G)
     rtl = " ".join(str(f.resolve()) for f in a.rtl)
-    tcl = [f"read_liberty {l.resolve()}" for l in libs]
+    tcl = [f"read_liberty {' '.join(str(l.resolve()) for l in libs)}"] if libs else []
     if a.extra_tcl:
         tcl.append(f"source {a.extra_tcl.resolve()}")
     if a.effort == "high":

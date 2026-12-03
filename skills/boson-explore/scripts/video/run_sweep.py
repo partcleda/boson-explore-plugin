@@ -69,7 +69,8 @@ def build_flow(out: Path, rtl: Path, top: str, libs: list[Path], lefs: list[Path
     real_cmd = f"compile {rtl} -top {top} {gflags} -sdc {sdc} -effort {effort}{extra}".replace("  ", " ")
     show_cmd = f"compile {rtl.name} -top {top} {gflags} -sdc {sdc.name} -effort {effort}{extra}".replace("  ", " ")
     lines = [f"# boson-explore sweep point {tag}"]
-    lines += [f"read_liberty {l}" for l in libs]
+    if libs:
+        lines.append(f"read_liberty {' '.join(str(l) for l in libs)}")
     lines += [f"read_lef {l}" for l in lefs]
     if extra_tcl:
         lines.append(f"source {extra_tcl}")

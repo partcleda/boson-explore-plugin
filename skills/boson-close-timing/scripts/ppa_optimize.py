@@ -89,7 +89,7 @@ class Runner:
         self.n = 0
 
     def tcl_head(self):
-        lines = [f"read_liberty {l}" for l in self.a.liberty]
+        lines = [f"read_liberty {' '.join(str(l) for l in self.a.liberty)}"] if self.a.liberty else []
         if self.a.extra_tcl:
             lines.append(f"source {self.a.extra_tcl.resolve()}")
         return lines

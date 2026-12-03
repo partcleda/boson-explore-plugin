@@ -1,13 +1,24 @@
 ---
 name: boson-help
-description: Use whenever a boson command, flag, app variable or error has to be found or understood — "how do I X in boson", "what boson command / flag does X", "boson errored with STA-101", "boson can't do X", "boson doesn't support X", "find the boson command for X", "is there an app variable for X" — and always before concluding boson lacks a capability or reporting an issue to partcl. boson documents itself; this skill is the discovery ladder through its built-in help, search, message IDs, JSON command descriptions and shipped reference.
+description: Use whenever a boson command, flag, app variable or error has to be found or understood — "how do I X in boson", "what boson command / flag does X", "boson errored with STA-101", "boson can't do X", "boson doesn't support X", "find the boson command for X", "is there an app variable for X" — or when writing, reviewing or speeding up boson Tcl scripts, SDCs and RTL ("why is my script / read_sdc / census slow", "write optimal SDC / RTL for boson"). Always climb the discovery ladder before concluding boson lacks a capability or reporting an issue to partcl, and proactively spot and rewrite Tcl, SDC and RTL inefficiencies.
 ---
 
-# Finding the boson command (ask boson first)
+# Finding the boson command (ask boson first) and writing efficient flows
 
 boson documents itself, and most "boson can't do X" is really "I didn't
 find the command". Climb this ladder before concluding boson lacks a
 capability, working around it, or reporting anything to partcl.
+
+When writing, reviewing or running a user's Tcl scripts, SDCs or RTL, also
+read [references/efficient-flows.md](references/efficient-flows.md): actively
+watch for general inefficiencies (per-cell `foreach_in_collection` +
+`get_attribute` census loops instead of `report_area` / `report_qor` /
+`report_gates` / `report_reference`; one-file `read_liberty` loops instead of
+`read_liberty {*}$libs`; thousands of unrolled SDC lines or repeated
+full-design `full_name =~` scans instead of batched collections / clean bulk
+`foreach_in_collection` / positional globs; cold-restarting boson per run
+instead of one session via `help design_loop`; serial RTL idioms or hand-built
+arithmetic) and offer concrete rewrites immediately.
 
 ## The ladder
 

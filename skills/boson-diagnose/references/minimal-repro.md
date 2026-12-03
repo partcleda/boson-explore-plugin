@@ -85,7 +85,7 @@ instance on the path, the same libraries. Keep the SDC to the clock unless the
 path starts or ends at a port:
 
 ```tcl
-foreach l $LIBS { read_liberty $l }
+read_liberty {*}$LIBS                          ;# all files in one call (parallel parse)
 set_dont_use <the flow's dont_use list>
 # repro.sdc
 #   create_clock -name clk -period <T> [get_ports <clk port>]

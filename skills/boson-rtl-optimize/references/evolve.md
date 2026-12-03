@@ -125,6 +125,14 @@ something different is not a result.
   `set_dont_touch <module or instance>` before `compile`. Check that
   `help set_dont_touch` mentions RTL hierarchy, because older boson
   releases ignore these. Allow those attributes explicitly in your lint.
+- **Avoid serial-dependency idioms.** Fold wide accumulations once at the end
+  instead of per loop step, write balanced reduction trees instead of serial
+  `acc = acc OP x[i]` loops, drive one-hot decode directly (`c & ~(c - 1)`)
+  instead of encode-then-decode (`1 << idx`), compute `a - b` once and reuse
+  its borrow instead of separate compare-then-subtract, and feed behavioral
+  RTL directly to `compile` rather than partially-lowered netlists. See
+  [efficient-flows.md](../../boson-help/references/efficient-flows.md) for
+  the full RTL, SDC and Tcl checklist.
 
 ## Running boson
 
@@ -151,7 +159,7 @@ the candidates share, the other scores a candidate:
 ```tcl
 set LIBS {cells.lib macros.lib}
 proc load_inputs {} {
-    foreach lib $::LIBS { read_liberty $lib }
+    read_liberty {*}$::LIBS                    ;# all files in one call (parallel parse)
     read_sdc design.sdc
 }
 proc score {out args} {                        ;# args: the candidate's RTL files

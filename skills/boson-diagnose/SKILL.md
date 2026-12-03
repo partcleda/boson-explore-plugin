@@ -88,6 +88,15 @@ goes through the journal debug's anonymizer).
    other reference tool's results are the user's to share or not; call it
    "the reference tool" in anything shared, and keep its numbers out of
    skill feedback.
+7. **Spot and rewrite flow inefficiencies.** When auditing a slow run or
+   reading a user's scripts, SDCs or RTL, check for common bottlenecks first
+   — per-cell `foreach_in_collection` + `get_attribute` census loops instead
+   of `report_area` / `report_qor` / `report_gates` / `report_reference`,
+   per-file `read_liberty` loops (`LIB-122`), cold per-design restarts
+   (`SYS-121`), thousands of unrolled SDC lines or repeated full-design
+   `full_name =~` miss scans, un-scoped lib-cell derates, or serial RTL
+   idioms — and help the user rewrite them. See
+   [efficient-flows.md](../boson-help/references/efficient-flows.md).
 
 All scripts are standard-library Python (or boson Tcl), stream large and
 gzipped inputs, and have `--help`.

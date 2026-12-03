@@ -138,3 +138,25 @@ issues first. A local patch or pushed branch is not a fix on main.
 When profiling SDC, measure Tcl parsing/binding separately from STA exception
 construction and report generation. Compare the same netlist and constraints,
 record host load and cache state, and avoid summing nested trace spans.
+
+## Keep SDCs and scripts fast
+
+When auditing a flow's SDC or Tcl harness, flag and rewrite common overhead
+before tuning the engine (see
+[efficient-flows.md](../../boson-help/references/efficient-flows.md)):
+
+- Replace thousands of unrolled per-object SDC lines (`set_load`,
+  `set_input_delay`, `set_false_path`, `set_disable_timing`,
+  `set_timing_derate`) with a single command over a collection/glob or a clean
+  constraint-only `foreach_in_collection` loop so Boson stages them in one
+  native bulk pass (`foreach_in_collection_bulk`).
+- Scope `set_timing_derate` and `set_dont_use` to patterns or cells the design
+  uses instead of enumerating tens of thousands of unused library cells.
+- Prefer positional glob patterns (`get_cells -hierarchical -quiet $pat`) and
+  narrower scopes over looping hundreds of `-filter "full_name =~ ..."` scans
+  with `append_to_collection` and `sizeof_collection` inside the loop.
+- Replace per-cell `foreach_in_collection` + `get_attribute` netlist census
+  loops with native bulk reports (`report_area`, `report_qor`, `report_gates`,
+  `report_reference`), and load all Liberty files per corner in one
+  `read_liberty {*}$libs` call.
+- Validate SDCs ahead of long runs with `check_sdc`.

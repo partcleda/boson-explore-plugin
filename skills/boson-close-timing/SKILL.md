@@ -33,6 +33,15 @@ and boson's own engine are what may change. Changing the RTL is
   missing flag a boson problem, search boson's own help: `help search
   <words>`, then `help <command>`, and `help <MESSAGE-ID>` for any error's
   ID. The full ladder is the `boson-help` skill.
+- Watch for and rewrite Boson script and SDC inefficiencies when reading a
+  user's flow: replace per-cell `foreach_in_collection` + `get_attribute`
+  summary loops with native reports (`report_area`, `report_qor`,
+  `report_gates`, `report_reference`), load all Liberty files in one
+  `read_liberty {*}$libs` call, replace thousands of unrolled per-object SDC
+  lines with batched collections or a clean constraint-only
+  `foreach_in_collection`, scope `set_timing_derate` / `set_dont_use` to
+  used cells, and avoid repeated full-design `-filter "full_name =~ ..."`
+  loops. See [efficient-flows.md](../boson-help/references/efficient-flows.md).
 - When no setting closes timing, the path is usually architectural: hand
   over to `boson-rtl-optimize`. When the question becomes "why is boson's
   result bad", hand over to `boson-diagnose`.
