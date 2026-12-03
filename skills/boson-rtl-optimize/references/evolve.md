@@ -95,7 +95,10 @@ something different is not a result.
 5. **Keep or revert.** If the candidate didn't help, restore the best RTL
    (`git checkout <best_sha> -- rtl/`) before you try the next idea.
 6. **Respect the budget.** Use all of it: when ideas run out, re-read the
-   paths, combine partial wins, or trade unused area for speed.
+   paths, combine partial wins, or trade unused area for speed. When a
+   path will not move, or the block is slow to score, iterate on a minimal
+   repro of the path or on its submodule alone, then bring the winner back
+   as one candidate ([work-locally.md](work-locally.md)).
 7. **Declare the final as an explicit commit** (`final: <sha>`). Rerun the
    flow on it and confirm the numbers reproduce. Then sign it off with a
    much longer run than the in-loop gate: a long or unbounded formal proof
