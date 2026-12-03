@@ -30,8 +30,11 @@ the winner back to the block and carry on at block scale.
   libraries, and the same flow (effort and steps). Write a scratch SDC for
   the piece: where its neighbours in the block are registers, put
   registers on the ports of a wrapper; otherwise set the port delays from
-  the block's `report_timing` arrivals at the piece's pins. This scratch
-  SDC is yours to edit. The block's frozen SDC is not.
+  the block's `report_timing` paths through the piece's pins. An input
+  delay is the arrival at the input pin. An output delay is what the block
+  still needs after the output pin: the period minus the required time
+  there, not the arrival. This scratch SDC is yours to edit. The block's
+  frozen SDC is not.
 - **Check that the local baseline reproduces the block's path** before
   trying rewrites: the same start and end, a similar depth and slack. If
   the piece meets timing alone while the path fails in the block, the
