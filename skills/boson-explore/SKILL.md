@@ -35,6 +35,14 @@ Read only the reference for the chosen mode.
   boson's own help before assuming a gap: `help search <words>`, then
   `help <command>`, and `help <MESSAGE-ID>` for any error's ID. The full
   ladder is the `boson-help` skill.
+- Watch for and rewrite Boson script, SDC and RTL inefficiencies whenever
+  reading or driving a user's flow: load all Liberty files in one
+  `read_liberty {*}$libs` call, use native bulk reports (`report_area`,
+  `report_qor`, `report_gates`, `report_reference`) instead of per-cell
+  `foreach_in_collection` + `get_attribute` loops, batch repeated SDC lines
+  (or use a clean constraint-only `foreach_in_collection` for bulk staging),
+  and reuse one session (`help design_loop`) when library load dominates.
+  See [efficient-flows.md](../boson-help/references/efficient-flows.md).
 
 ## Skill feedback (last step, every run)
 

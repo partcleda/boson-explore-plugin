@@ -182,17 +182,24 @@ self-contained.)
     against each other. The reports stay local; a counts-only summary can be
     shared. Triggers on "why does boson's netlist have twice the instances",
     "why didn't boson use my multi-bit flops".
-- **`skills/boson-help`** — find the boson command before assuming a gap.
+- **`skills/boson-help`** — find the boson command before assuming a gap,
+  and write fast boson scripts, SDCs and RTL.
   boson documents itself: `help search <words>` (real keyword search over
   command names, descriptions, user procs and app variables),
   `help <command>` and `help <MESSAGE-ID>` for any error's ID,
   `describe_command` (JSON command descriptions for scripts and agents),
   and the full Markdown reference shipped at `/opt/boson/docs/reference`.
-  Every other skill's rules point here: exhaust this ladder before
+  It also carries `references/efficient-flows.md` — a checklist of common
+  Tcl, SDC, session and RTL inefficiencies (per-cell `get_attribute` census
+  loops vs native `report_area`/`report_qor`/`report_gates`/`report_reference`,
+  per-file `read_liberty` loops, unrolled per-object SDCs, repeated
+  `full_name =~` scans, cold session restarts, and serial RTL idioms) that
+  every skill points to so agents spot and help rewrite them early.
+  Every other skill's rules point here: exhaust the help ladder before
   concluding boson lacks a capability or reporting an issue to partcl —
   only then does `wish <verb> -why "..."` record the gap. Triggers on
   "how do I X in boson", "what boson command does X", "boson errored
-  with ...", "boson can't / doesn't support X".
+  with ...", "boson can't / doesn't support X", "why is my script / SDC slow".
 - **`feedback/`** — the standard "Skill feedback" section that every
   customer-facing skill ends its report with: off-script actions, missing
   framework, wrong guidance, missing inputs/coverage, and outcome. It is

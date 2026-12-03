@@ -51,6 +51,15 @@ iterate on a piece of the block first:
    help — `help search <words>`, then `help <command>`, and `help
    <MESSAGE-ID>` for any error's ID — before concluding boson lacks it.
    The full ladder is the `boson-help` skill.
+10. **Watch for and rewrite Boson script, SDC and RTL inefficiencies.**
+    Load all Liberty files in one `read_liberty {*}$libs` call, use native
+    bulk reports (`report_area`, `report_qor`, `report_gates`,
+    `report_reference`) instead of per-cell `get_attribute` loops, batch
+    repeated SDC lines, and write Boson-friendly RTL (behavioral arithmetic,
+    balanced reductions, end-folded accumulations, direct one-hot instead of
+    encode-then-decode, behavioral RTL straight to `compile`). Flag any
+    inefficiency you spot in the user's harness or SDC and offer a rewrite.
+    See [efficient-flows.md](../boson-help/references/efficient-flows.md).
 
 ## Skill feedback (last step, every run)
 
