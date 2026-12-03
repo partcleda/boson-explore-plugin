@@ -13,7 +13,9 @@ description: Use when the RTL itself should change, with boson as the judge — 
 | a budgeted search for the best RTL against an objective (max Fmax, min area or min power, with caps), each candidate equivalence-checked | [references/evolve.md](references/evolve.md) |
 
 Both read paths back to source with boson's native RTL traceback:
-[references/rtl-traceback.md](references/rtl-traceback.md).
+[references/rtl-traceback.md](references/rtl-traceback.md). Both can
+iterate on a piece of the block first:
+[references/work-locally.md](references/work-locally.md).
 
 ## Rules for both modes
 
@@ -38,7 +40,14 @@ Both read paths back to source with boson's native RTL traceback:
    ("Keep one boson session for the whole loop") has the setup script and
    the `boson steer` commands; `help design_loop` in the boson shell is the
    reference.
-8. **Ask boson first.** For any command, flag or error, search boson's own
+8. **Iterate on a piece when the block is slow or a path is stuck.** You
+   can cut a hard path into a minimal repro, or take one submodule at a
+   time, run boson and your other tools on just that, and iterate there
+   before integrating the result into the block and continuing at block
+   scale. Only a block-scale score in the target flow counts.
+   [references/work-locally.md](references/work-locally.md) says how to
+   cut the piece so its score means something.
+9. **Ask boson first.** For any command, flag or error, search boson's own
    help — `help search <words>`, then `help <command>`, and `help
    <MESSAGE-ID>` for any error's ID — before concluding boson lacks it.
    The full ladder is the `boson-help` skill.

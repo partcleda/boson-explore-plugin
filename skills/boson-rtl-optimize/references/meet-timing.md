@@ -117,6 +117,9 @@ names are heuristics; it may not recover a source signal after synthesis.
   slow to iterate on), use `boson-diagnose` (minimal repro) first: compile the construct
   alone and A/B equivalent rewrites of it. A coding-style sensitivity is a
   tool issue to report, not only an RTL fix.
+- If the path is the RTL's and each probe of the block is slow, iterate on
+  the path's submodule or on a repro of its cone, then make the winning
+  edit in the block and probe there ([work-locally.md](work-locally.md)).
 
 ## Reporting back
 

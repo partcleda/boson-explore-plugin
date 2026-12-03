@@ -89,6 +89,11 @@ self-contained.)
     rules, a results ledger and a budget. It ends with a declared final
     that is rerun and signed off. Triggers on "optimise this RTL for Fmax",
     "run an RTL optimisation loop".
+  - *Work locally* (`references/work-locally.md`) — A hint for both modes:
+    iterate on a minimal repro of a hard path, or on one submodule with boson
+    and the other tools run on just that, then integrate the winner into the
+    block and continue at block scale. Says how to cut the piece so its
+    score means something, and that only the block-scale score counts.
 - **`skills/boson-diagnose`** — why a boson result is bad, and the evidence
   for partcl. Every method starts by instrumenting the user's own compile:
   `-provenance` (each cell traced to its RTL line, datapath block and the
