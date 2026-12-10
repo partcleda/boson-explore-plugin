@@ -83,7 +83,7 @@ self-contained.)
     with boson as the evaluator. The objective is max Fmax
     (1/(T − WNS)), min area or min power, optionally with caps on the
     others, e.g. area ≤ +15 %. Each candidate is one hypothesis, committed,
-    passed through an equivalence gate (lint, sound formal miter, lockstep
+    passed through an equivalence gate (lint, boson's formal LEC `check_equivalence`, lockstep
     co-simulation with directed corners), then scored by boson: compile →
     timing/area/power. The skill includes anti-gaming
     rules, a results ledger and a budget. It ends with a declared final

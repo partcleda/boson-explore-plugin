@@ -39,14 +39,31 @@ something different is not a result.
      X literals or `unique`/`priority` qualifiers, `initial`, `#` delays,
      and system tasks. The same text must mean the same hardware in
      simulation, formal and synthesis.
-  2. **Formal sequential equivalence** against the original. Use a miter
-     that compares the outputs every cycle from reset, with all inputs
-     free. **Keep the miter sound.** Don't ignore X on the gold side
-     (`-ignore_gold_x`) and then zero undefined values. Together they turn
-     the X-mask into `gold == 0` and hide every 0→1 difference. If you
-     zero undefined values (`setundef -zero`), do it on both copies before
-     building the miter. Report PROVEN or BOUNDED(k) honestly: BOUNDED
-     only means no difference was found within k cycles.
+  2. **Formal sequential equivalence** against the original, with
+     boson's own LEC, `check_equivalence`. It builds the miter itself,
+     compares every output in every cycle from reset with all inputs free,
+     and proves it (signal correspondence, BMC and k-induction):
+     ```
+     check_equivalence -gold {orig/a.sv orig/b.sv} -gate {cand/a.sv cand/b.sv} \
+         -top my_top -I {include dirs} -D {DEFINES} -G {PARAM=value}
+     ```
+     Run it in the same boson session that scores the candidate. `-init`
+     sets the starting register state (`zero` or `unknown`): match how the
+     design is reset. `-blackbox {mod ...}` cuts large submodules both
+     copies share unchanged, which keeps the proof small on big blocks;
+     prove a changed submodule on its own with `-top`. `-timeout <s>` bounds
+     a gate run; in scripts, `-quiet` returns 1, 0 or -1. Read the verdict
+     honestly: `EQUIVALENT` is a proof; `NOT_EQUIVALENT` comes with a
+     counterexample trace (inputs per cycle), so read it and fix or reject
+     the candidate; `UNKNOWN` is neither, so it is not a pass: retry with a
+     larger `-max_k` or reject. `help check_equivalence` lists every option.
+     Only if boson's LEC cannot be used, fall back to a hand-built miter in
+     another tool, and keep it sound: don't ignore X on the gold side
+     (`-ignore_gold_x`) and then zero undefined values, which turns the
+     X-mask into `gold == 0` and hides every 0→1 difference; if you zero
+     undefined values (`setundef -zero`), do it on both copies. Report
+     PROVEN or BOUNDED(k) honestly: BOUNDED only means no difference was
+     found within k cycles.
   3. **Lockstep co-simulation** against the original, comparing every
      output bit at every clock edge. Pulse every reset at time 0 and again
      mid-run. Random seeds aren't enough: add **directed configuration
@@ -101,8 +118,9 @@ something different is not a result.
    as one candidate ([work-locally.md](work-locally.md)).
 7. **Declare the final as an explicit commit** (`final: <sha>`). Rerun the
    flow on it and confirm the numbers reproduce. Then sign it off with a
-   much longer run than the in-loop gate: a long or unbounded formal proof
-   plus long random and directed simulation. Report the verdict as is.
+   much longer run than the in-loop gate: `check_equivalence` of the final
+   against the original RTL with a generous `-timeout` and `-max_k`, plus
+   long random and directed simulation. Report the verdict as is.
 
 ## What tends to pay off with boson as the evaluator
 
