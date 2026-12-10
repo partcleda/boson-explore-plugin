@@ -25,8 +25,10 @@ You are going to change the design, so the rules come first.
    the user can read.
 5. **Verify beyond timing.** If the project has a testbench, lint, or
    simulation command, run it after every accepted edit (ask for the
-   command if you don't know it). boson checks timing, not function; say
-   plainly that no equivalence check was run unless one was.
+   command if you don't know it). A compile checks timing, not function:
+   prove each accepted edit against the previous RTL with boson's
+   `check_equivalence` (see the equivalence gate in
+   [evolve.md](evolve.md)), and say plainly when no proof was run.
 6. **Confirm in the target flow.** Probe at the flow's own effort (the
    probe defaults to `-effort medium`, the standard compile), so the number
    you iterate on is the number you ship. Re-run the accepted change exactly

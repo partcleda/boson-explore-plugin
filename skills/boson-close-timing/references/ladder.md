@@ -54,7 +54,8 @@ labels the row `moved: N word-level, M netlist` (or `netlist met first`):
   retiming model is to STA before any move.
 
 When anything moved, say so in the report: register names change, and an
-equivalence check must be sequential, not combinational. When nothing moved,
+equivalence check must be sequential, not combinational (boson's
+`check_equivalence` is). When nothing moved,
 the row equals medium's. The netlist pass stops short when backward moves
 would need reset values it cannot justify (the `netlist retime:` line counts
 the gates held `for reset values`); that is a limit of the engine, not of the

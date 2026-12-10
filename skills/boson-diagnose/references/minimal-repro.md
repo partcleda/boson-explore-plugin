@@ -29,7 +29,7 @@ The outcome is one of three findings, and each has a different owner:
    at once.
 4. **Rewrites are experiments, not fixes.** A variant that is not proven
    equivalent tells you nothing. Use the equivalence gate of
-   `boson-rtl-optimize`, evolve mode (formal, or lockstep simulation with directed corners).
+   `boson-rtl-optimize`, evolve mode (boson's `check_equivalence`, or lockstep simulation with directed corners).
    For a pure-arithmetic idiom, an exhaustive or random check of a small
    behavioural model is a useful first filter. Say which check was run.
 5. **Confirm the repro reproduces.** Its worst path must look like the full
