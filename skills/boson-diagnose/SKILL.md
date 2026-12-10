@@ -52,6 +52,7 @@ required stage of the user's flow.
 
 | you have / the question is | method | read | scripts |
 |---|---|---|---|
+| a compile times out, appears stuck, or is much slower than another design | synthesis runtime | [references/synthesis-runtime.md](references/synthesis-runtime.md) | boson's stage profiles |
 | a boson run of the user's design; "what did boson decide wrong on the failing paths"; a bundle for partcl | journal debug | [references/journal-debug.md](references/journal-debug.md) (+ [journal-schema.md](references/journal-schema.md), [privacy.md](references/privacy.md)) | `scripts/debug/` |
 | "what did boson build for this adder / multiplier", "did a rewrite undo the architecture" | datapath audit | [references/datapath-audit.md](references/datapath-audit.md) | `scripts/datapath/` |
 | a few paths far deeper than the clock allows; "is it the RTL or boson"; the full run is too slow to iterate | minimal repro | [references/minimal-repro.md](references/minimal-repro.md) | `scripts/repro/` |
