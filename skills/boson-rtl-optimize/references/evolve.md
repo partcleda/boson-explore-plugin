@@ -95,7 +95,9 @@ something different is not a result.
 
 ## The loop
 
-1. **Read the critical path first.** Prefer Boson's native
+1. **Find the limiting logic.** For area, power or leakage, start with
+   [the cost breakdown](#find-expensive-logic-before-editing). Keep timing
+   as a constraint. For Fmax, read the critical path first. Prefer Boson's native
    `report_timing -format json -group_by_bus` and `report_bottleneck -by rtl_line`
    from the last candidate run, and `-format rtl` for a readable summary.
    Inspect `start_rtl`, `end_rtl`, `points[].rtl`, and per-path delay breakdowns
@@ -107,7 +109,7 @@ something different is not a result.
    evaluation, read the [native timing traceback guide](rtl-traceback.md)
    for availability checks, match kinds and missing-data handling.
 2. **One hypothesis per candidate.** Make one change (or one small
-   coherent set) that targets that path. Run the free gate if the change
+   coherent set) that targets that logic. Run the free gate if the change
    is not trivial.
 3. **Commit, gate, then score.** Every candidate is a commit, including
    failures and reverts. Never rewrite history.
@@ -342,10 +344,24 @@ internal power or leakage. Missing measurements are null.
 
 ## Replay area and workload power
 
-For a small trusted single-file design, run a final independent check in fresh
-processes. Freeze the Liberty order, SDC, top, Boson build, testbench and
-workload list before search. Run separate experiments for each objective
-and track. The RTL track fixes medium effort and automatic adder topology.
+Use this probe on small, trusted, self-contained single-file designs.
+Run a baseline replay with the original RTL on both sides before starting
+a search. Check the installed build's capabilities on that replay.
+
+* Area needs structured timing, equivalence, QoR and area reports plus
+  priced cell tables. Run `--objective area` without `--workload` if
+  workload reports are unavailable.
+* Any `--workload` needs `report_power` with `activity.vcd_coverage.rtl`
+  and power attribution in the cell export. Leakage uses the measured
+  `static_power_w` column. Total power also requires `dynamic_w`,
+  `internal_power_w`, `switching_power_w` and the `unowned_switching`
+  manifest entry. Missing coverage or placeholder power columns leave
+  the run unscored.
+
+Freeze the Liberty order, SDC, top, Boson build, testbench and workload
+list before search. Repeat the final comparison in fresh processes.
+Run separate experiments for each objective and track. The RTL track
+fixes medium effort and automatic adder topology.
 The joint track also allows one adder topology override, for example
 `--track joint --topology ripple`. Both compare to the same automatic baseline.
 
@@ -380,9 +396,7 @@ python3 scripts/cost_probe.py --top dut --gold original.sv --candidate revised.s
   disqualifies a total power estimate and leaves leakage eligible.
 * A nonzero exit means unscored. Inspect both proof verdicts, timing and
   design rule checks, cell pricing and VCD coverage before retrying in a
-  new output directory. Workload scoring requires structured
-  `report_power` with `dynamic_w` and `activity.vcd_coverage.rtl`.
-  Workloads also require cell tables with measured power components.
+  new output directory.
   The default for both proofs is `-init unknown`. Select `--init zero` only
   when the design contract justifies that initial state for both variants.
   Check emitted constraints in both directories if strict replay rejects a
