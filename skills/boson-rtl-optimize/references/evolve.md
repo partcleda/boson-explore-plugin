@@ -309,6 +309,42 @@ treat it as the signal to switch to one session.
   slack or an empty path sample into a passing score. Keep `report_qor`
   for design-wide WNS/TNS: traceback groups summarize the reported sample.
 
+## Replay area and workload power
+
+For a small trusted single-file design, run a final independent check in fresh
+processes. Freeze the Liberty order, SDC, top, Boson build, testbench and
+workload list before search. Run separate experiments for each objective
+and track. The RTL track fixes medium effort and automatic adder topology.
+The joint track also allows one adder topology override, for example
+`--track joint --topology ripple`. Both compare to the same automatic baseline.
+
+```sh
+python3 scripts/cost_probe.py --top dut --gold original.sv --candidate revised.sv \
+  --liberty cells.lib --sdc fixed.sdc --track rtl --objective power --scope tb/dut \
+  --workload idle gold_idle.vcd revised_idle.vcd \
+  --workload busy gold_busy.vcd revised_busy.vcd --out replay-01
+```
+
+* `area` minimizes mapped cell area in µm². Workloads are optional.
+* `power` minimizes the equal-weight mean of total watts across workloads.
+  `leakage` scores the mean leakage watts separately on those workloads.
+  Check each workload for regressions. Positive `saving` is an improvement.
+* Supply RTL VCDs from each variant's own simulation. Verify equal work,
+  clock rate, analysis interval, reset and known values independently. Signal
+  matches establish name coverage only. Use a DUT scope containing only
+  resolvable signals. The probe rejects mapped integrated clock gates for
+  power until the gated activity has an independent check.
+* Inspect `score.json`, raw reports and logs. A null origin groups unattributed
+  cells. When component columns are available, the report reconciles cell
+  leakage, internal and driven switching with design totals, keeping clock,
+  input and undriven switching separate. Older tables supply area only.
+* A nonzero exit means unscored. Inspect both proof verdicts, timing and
+  design rule checks, cell pricing and VCD coverage before retrying in a
+  new output directory. Workload scoring requires structured
+  `report_power` with `dynamic_w` and `activity.vcd_coverage.rtl`.
+  Keep trials with unresolved proofs or missing data out of rankings.
+  Check the winner with a reference tool before relying on small differences.
+
 ## Optional: cross-check the final
 
 If a second synthesis flow is available, run the
