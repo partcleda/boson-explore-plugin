@@ -41,32 +41,35 @@ def word(value):
     return "{" + text + "}"
 
 
-def flow(args, rtl, topology, traces):
+def flow(args, rtl, topology, traces, folder):
+    def output(name):
+        return word(folder / name)
+
     top = word(args.top)
     libraries = " ".join(word(lib) for lib in args.liberty)
     lines = [
         'proc save {name data} {set f [open $name w]; puts $f $data; close $f}',
         f"read_liberty {libraries}",
-        f"save rtl.json [as_json check_equivalence -init {args.init} -timeout {args.timeout} "
+        f"save {output('rtl.json')} [as_json check_equivalence -init {args.init} -timeout {args.timeout} "
         f"{word(args.gold)} {word(rtl)} -top {top}]",
         f"set_app_var adder_topology {topology}",
         f"compile {word(rtl)} -top {top} -sdc {word(args.sdc)} -effort medium -provenance",
         "update_timing",
-        "write_sdc constraints.sdc",
-        "save timing.status [report_timing_status -quiet]",
-        "save timing.json [as_json check_timing]",
-        "save qor.json [as_json report_qor]",
-        "save area.json [as_json report_area]",
-        f"save mapped.json [as_json check_equivalence -init {args.init} -timeout {args.timeout}]",
+        f"write_sdc {output('constraints.sdc')}",
+        f"save {output('timing.status')} [report_timing_status -quiet]",
+        f"save {output('timing.json')} [as_json check_timing]",
+        f"save {output('qor.json')} [as_json report_qor]",
+        f"save {output('area.json')} [as_json report_area]",
+        f"save {output('mapped.json')} [as_json check_equivalence -init {args.init} -timeout {args.timeout}]",
     ]
     if not traces:
-        lines.append("write_design_tables cells -format csv -tables {cells lib_cells}")
+        lines.append(f"write_design_tables {output('cells')} -format csv -tables {{cells lib_cells}}")
     for index, vcd in enumerate(traces):
         lines.extend([
             "reset_switching_activity",
-            f"save power{index}.json [as_json report_power -vcd {word(vcd)} "
+            f"save {output(f'power{index}.json')} [as_json report_power -vcd {word(vcd)} "
             f"-vcd_rtl -vcd_scope {word(args.scope)}]",
-            f"write_design_tables cells{index} -format csv -tables {{cells lib_cells}}",
+            f"write_design_tables {output(f'cells{index}')} -format csv -tables {{cells lib_cells}}",
         ])
     return "\n".join(lines) + "\n"
 
@@ -209,11 +212,13 @@ def collect(folder, traces, scope, objective):
 
 
 def replay(args, label, rtl, topology, traces):
-    folder = args.out / label
+    folder = args.out.resolve() / label
     folder.mkdir()
-    (folder / "flow.tcl").write_text(flow(args, rtl, topology, traces.values()))
+    script = folder / "flow.tcl"
+    script.write_text(flow(args, rtl, topology, traces.values(), folder))
     with (folder / "run.log").open("w") as log:
-        subprocess.run([args.boson, "--strict", "flow.tcl"], cwd=folder, stdout=log,
+        # SDC source commands resolve relative to the invoking project directory.
+        subprocess.run([args.boson, "--strict", script], stdout=log,
                        stderr=subprocess.STDOUT, timeout=args.timeout, check=True)
     with (folder / "run.log").open(errors="replace") as log:
         require(not any("STA-301" in line for line in log), f"missing register clocks in {label}")

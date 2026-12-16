@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -95,7 +96,7 @@ class CostReplayTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete timing"):
             self.collect()
         flow = probe.flow(Namespace(top="dut", liberty=["a"], gold="g", sdc="s", timeout=5, init="unknown"),
-                          "r", "auto", [])
+                          "r", "auto", [], self.root)
         self.assertEqual(flow.count("check_equivalence -init unknown"), 2)
         self.assertIn("report_timing_status -quiet", flow)
 
@@ -163,6 +164,35 @@ class CostReplayTest(unittest.TestCase):
         path.write_text(json.dumps(report))
         with self.assertRaisesRegex(ValueError, "VCD counts"):
             self.collect()
+
+    def test_relative_sdc_source_is_resolved_from_the_project(self):
+        project = self.root / "project"
+        (project / "constraints").mkdir(parents=True)
+        sdc = project / "constraints/top.sdc"
+        sdc.write_text("source constraints/io.sdc\n")
+        (project / "constraints/io.sdc").write_text("set_load 2 [all_outputs]\n")
+        args = Namespace(top="dut", scope="dut", liberty=["a"], gold="g", sdc=sdc,
+                         timeout=5, init="unknown", objective="power", boson="tool",
+                         out=Path("replay results"))
+        args_path = project / args.out
+        args_path.mkdir()
+        original = Path.cwd()
+        self.addCleanup(os.chdir, original)
+        os.chdir(project)
+
+        def check_paths(command, **kwargs):
+            cwd = Path(kwargs.get("cwd", Path.cwd()))
+            included = sdc.read_text().split()[1]
+            self.assertEqual((cwd / included).read_text(), "set_load 2 [all_outputs]\n")
+            folder = args_path / "baseline"
+            self.assertEqual(Path(command[-1]), folder / "flow.tcl")
+            text = Path(command[-1]).read_text()
+            for item in ("rtl.json", "constraints.sdc", "qor.json", "power0.json", "cells1"):
+                self.assertIn(probe.word(folder / item), text)
+
+        with patch.object(probe.subprocess, "run", side_effect=check_paths), \
+                patch.object(probe, "collect", return_value={}):
+            probe.replay(args, "baseline", "g", "auto", self.traces)
 
     def test_frozen_build_and_applied_constraints(self):
         binary = self.root / "tool"

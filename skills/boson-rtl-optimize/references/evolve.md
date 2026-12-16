@@ -358,8 +358,11 @@ a search. Check the installed build's capabilities on that replay.
   manifest entry. Missing coverage or placeholder power columns leave
   the run unscored.
 
-Freeze the Liberty order, SDC, top, Boson build, testbench and workload
-list before search. Repeat the final comparison in fresh processes.
+Run the probe from the project directory so relative SDC `source` paths
+resolve. Freeze the Liberty order, SDC, top, Boson build, testbench and
+workload list before search. The probe hashes the listed files. Freeze
+and hash sourced constraint files separately. Repeat the final comparison
+in fresh processes.
 Run separate experiments for each objective and track. The RTL track
 fixes medium effort and automatic adder topology.
 The joint track also allows one adder topology override, for example
