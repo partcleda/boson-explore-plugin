@@ -27,6 +27,7 @@ def _write_run(
     points: list[list[object]] | None = None,
     cells: list[list[object]] | None = None,
     manifest: dict[str, object] | None = None,
+    manifest_extra: dict[str, object] | None = None,
     write_schema: bool = True,
 ) -> Path:
     root.mkdir(parents=True, exist_ok=True)
@@ -39,6 +40,8 @@ def _write_run(
             "path_max_paths": 200,
             "path_delay_type": "max",
         }
+    if manifest_extra:
+        manifest = {**manifest, **manifest_extra}
     (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     schema_rows = [
         ["paths", "path_id", "uint32", "", ""],
@@ -227,6 +230,7 @@ class DiffTablesTests(unittest.TestCase):
                     [2, "setup", "c/CK", "d/D", "CLK", "inf"],
                 ],
                 points=[[0, 0, 1, 0, "pipe.sv:10"]],
+                manifest_extra={"path_delay_type": "min_max"},
                 write_schema=False,
             )
             cand = _write_run(
@@ -237,6 +241,7 @@ class DiffTablesTests(unittest.TestCase):
                     [2, "setup", "c/CK", "d/D", "CLK", "inf"],
                 ],
                 points=[[0, 0, 1, 0, "pipe.sv:10"]],
+                manifest_extra={"path_delay_type": "min_max"},
                 write_schema=False,
             )
             setup_res = diff_tables.diff_runs(base, cand)
@@ -297,6 +302,96 @@ class DiffTablesTests(unittest.TestCase):
             zero_res = diff_tables.diff_runs(ok_dir, ok_dir, top=0)
             self.assertEqual(zero_res["by_rtl_origin"], [])
             self.assertEqual(zero_res["endpoints"]["regressed"], [])
+
+    def test_missing_rtl_attribution_does_not_report_false_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            # Identical design: Tier-2 (with cells) vs Tier-1 (without cells)
+            full = _write_run(
+                tmp / "full",
+                paths=[[0, "setup", "a/CK", "b/D", "CLK", -200.0]],
+                points=[[0, 0, 10, 1, "alu.sv:42"]],
+                cells=[[1, "u_alu/g0", 2.0, "alu.sv:42", "u_alu", "", ""]],
+            )
+            narrow = _write_run(
+                tmp / "narrow",
+                paths=[[0, "setup", "a/CK", "b/D", "CLK", -200.0]],
+                points=[[0, 0, 10, 1, "alu.sv:42"]],
+                cells=None,
+            )
+            mixed = diff_tables.diff_runs(full, narrow)
+            # Identical slack and origin -> no false instance drop or cell delta
+            self.assertEqual(mixed["by_rtl_origin"], [])
+            self.assertEqual(mixed["by_rtl_instance"], [])
+            self.assertIsNone(mixed["summary"]["delta_cells"])
+            self.assertTrue(
+                any("by_rtl_instance omitted" in n for n in mixed["summary"]["notes"])
+            )
+
+            # Full export with provenance vs full export without provenance:
+            # design-wide cell/area totals still compare, but no fake provenance deltas.
+            unattributed = _write_run(
+                tmp / "unattributed",
+                paths=[[0, "setup", "a/CK", "b/D", "CLK", -200.0]],
+                points=[[0, 0, 10, 1, ""]],
+                cells=[[1, "u_alu/g0", 2.5, "", "", "", ""]],
+                manifest_extra={"provenance": False},
+            )
+            prov_vs_no = diff_tables.diff_runs(full, unattributed)
+            self.assertEqual(prov_vs_no["summary"]["delta_cells"], 0)
+            self.assertAlmostEqual(prov_vs_no["summary"]["delta_area_um2"], 0.5)
+            self.assertEqual(prov_vs_no["by_rtl_origin"], [])
+            self.assertEqual(prov_vs_no["by_rtl_instance"], [])
+
+    def test_unexported_timing_checks_rejected_or_narrowed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            setup_only = _write_run(
+                tmp / "setup_only",
+                paths=[[0, "setup", "a/CK", "b/D", "CLK", -200.0]],
+                points=None,
+                manifest_extra={"path_delay_type": "max"},
+            )
+            hold_only = _write_run(
+                tmp / "hold_only",
+                paths=[[0, "hold", "a/CK", "b/D", "CLK", -50.0]],
+                points=None,
+                manifest_extra={"path_delay_type": "min"},
+            )
+            both_checks = _write_run(
+                tmp / "both_checks",
+                paths=[
+                    [0, "setup", "a/CK", "b/D", "CLK", -150.0],
+                    [1, "hold", "a/CK", "b/D", "CLK", -40.0],
+                ],
+                points=None,
+                manifest_extra={"path_delay_type": "min_max"},
+            )
+
+            # --check hold against a setup-only baseline must fail cleanly (exit 2)
+            with self.assertRaises(ValueError):
+                diff_tables.diff_runs(setup_only, hold_only, check_filter="hold")
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPT), str(setup_only), str(hold_only), "--check", "hold"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("path_delay_type='max'", proc.stderr)
+
+            # --check all with disjoint setup-only vs hold-only must fail
+            with self.assertRaises(ValueError):
+                diff_tables.diff_runs(setup_only, hold_only, check_filter="all")
+
+            # --check all with setup-only vs min_max narrows to shared setup check
+            narrowed = diff_tables.diff_runs(setup_only, both_checks, check_filter="all")
+            self.assertEqual(narrowed["summary"]["base_paths"], 1)
+            self.assertEqual(narrowed["summary"]["cand_paths"], 1)
+            self.assertEqual(narrowed["endpoints"]["counts"]["new"], 0)
+            self.assertEqual(narrowed["endpoints"]["counts"]["improved"], 1)
+            self.assertTrue(
+                any("restricted --check all" in n for n in narrowed["summary"]["notes"])
+            )
 
 
 if __name__ == "__main__":

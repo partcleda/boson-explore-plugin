@@ -172,10 +172,63 @@ def _load_manifest(directory: Path) -> dict[str, Any]:
     return parsed
 
 
-def _load_run(directory: Path, check_filter: str) -> dict[str, Any]:
-    if not directory.is_dir():
-        raise FileNotFoundError(f"Directory does not exist: {directory}")
-    manifest = _load_manifest(directory)
+def _covered_checks(path_delay_type: str | None) -> set[str] | None:
+    if path_delay_type == "max":
+        return {"setup"}
+    if path_delay_type == "min":
+        return {"hold"}
+    if path_delay_type == "min_max":
+        return {"setup", "hold"}
+    return None
+
+
+def _resolve_checks(
+    check_filter: str,
+    base_delay_type: str | None,
+    cand_delay_type: str | None,
+    notes: list[str],
+) -> set[str]:
+    base_cov = _covered_checks(base_delay_type)
+    cand_cov = _covered_checks(cand_delay_type)
+    if check_filter != "all":
+        if base_cov is not None and check_filter not in base_cov:
+            raise ValueError(
+                f"Cannot compare --check {check_filter}: base export has "
+                f"path_delay_type={base_delay_type!r} (covers {', '.join(sorted(base_cov))})."
+            )
+        if cand_cov is not None and check_filter not in cand_cov:
+            raise ValueError(
+                f"Cannot compare --check {check_filter}: cand export has "
+                f"path_delay_type={cand_delay_type!r} (covers {', '.join(sorted(cand_cov))})."
+            )
+        return {check_filter}
+
+    requested = {"setup", "hold"}
+    shared = set(requested)
+    if base_cov is not None:
+        shared &= base_cov
+    if cand_cov is not None:
+        shared &= cand_cov
+    if not shared:
+        raise ValueError(
+            f"Cannot compare --check all: base (path_delay_type={base_delay_type!r}) and "
+            f"cand (path_delay_type={cand_delay_type!r}) share no exported timing checks."
+        )
+    if shared != requested:
+        skipped = ", ".join(sorted(requested - shared))
+        kept = ", ".join(sorted(shared))
+        notes.append(
+            f"restricted --check all to shared exported check(s) ({kept}); "
+            f"skipped {skipped} (base path_delay_type={base_delay_type!r}, cand path_delay_type={cand_delay_type!r})"
+        )
+    return shared
+
+
+def _load_run(
+    directory: Path,
+    allowed_checks: set[str],
+    manifest: dict[str, Any],
+) -> dict[str, Any]:
     preferred_fmt = _as_str(manifest.get("format"))
     csv_schema = _load_csv_schema(directory)
 
@@ -194,7 +247,7 @@ def _load_run(directory: Path, check_filter: str) -> dict[str, Any]:
 
     for row in paths_rows:
         check = _as_str(row.get("check")) or "setup"
-        if check_filter != "all" and check != check_filter:
+        if check not in allowed_checks:
             continue
         filtered_path_count += 1
         slack_ps = _as_float(row.get("slack_ps"))
@@ -247,11 +300,13 @@ def _load_run(directory: Path, check_filter: str) -> dict[str, Any]:
 
     origin_paths: dict[str, set[int]] = defaultdict(set)
     inst_paths: dict[str, set[int]] = defaultdict(set)
+    filtered_points_count = 0
     if points_rows is not None:
         for row in points_rows:
             pid = _as_int(row.get("path_id"))
             if pid is None or pid not in path_by_id:
                 continue
+            filtered_points_count += 1
             origin = _as_str(row.get("rtl_origin"))
             cid = _as_int(row.get("cell_id"))
             inst = None
@@ -264,6 +319,26 @@ def _load_run(directory: Path, check_filter: str) -> dict[str, Any]:
                 origin_paths[origin].add(pid)
             if inst:
                 inst_paths[inst].add(pid)
+
+    prov_flag = manifest.get("provenance")
+    has_points = points_rows is not None
+    has_cells = cells_rows is not None
+    has_origin_timing = has_points and (
+        prov_flag is True
+        or (prov_flag is not False and (bool(origin_paths) or filtered_points_count == 0))
+    )
+    has_instance_timing = has_points and has_cells and (
+        prov_flag is True
+        or (prov_flag is not False and (bool(inst_paths) or filtered_points_count == 0))
+    )
+    has_cell_origin = has_cells and (
+        prov_flag is True
+        or (prov_flag is not False and (bool(cell_origin_stats) or cell_count == 0))
+    )
+    has_cell_inst = has_cells and (
+        prov_flag is True
+        or (prov_flag is not False and (bool(cell_inst_stats) or cell_count == 0))
+    )
 
     def _summarize_group_paths(group_map: dict[str, set[int]]) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
@@ -284,7 +359,7 @@ def _load_run(directory: Path, check_filter: str) -> dict[str, Any]:
         "dir": str(directory),
         "design": _as_str(manifest.get("design")),
         "timing": _as_str(manifest.get("timing")),
-        "provenance": manifest.get("provenance"),
+        "provenance": prov_flag,
         "path_max_paths": _as_int(manifest.get("path_max_paths")),
         "path_delay_type": _as_str(manifest.get("path_delay_type")),
         "path_count": filtered_path_count,
@@ -299,6 +374,10 @@ def _load_run(directory: Path, check_filter: str) -> dict[str, Any]:
         "inst_paths": _summarize_group_paths(inst_paths),
         "cell_origin_stats": dict(cell_origin_stats),
         "cell_inst_stats": dict(cell_inst_stats),
+        "has_origin_timing": has_origin_timing,
+        "has_instance_timing": has_instance_timing,
+        "has_cell_origin": has_cell_origin,
+        "has_cell_inst": has_cell_inst,
     }
 
 
@@ -312,13 +391,14 @@ def _opt_delta(cand: float | None, base: float | None) -> float | None:
 def _provenance_sort_key(row: dict[str, Any]) -> tuple[Any, ...]:
     dw = row["delta_wns_ns"]
     dv = row["delta_violating_paths"]
+    abs_dv = abs(dv) if dv is not None else 0
     da = abs(row["delta_area_um2"]) if row["delta_area_um2"] is not None else 0.0
     dc = abs(row["delta_cells"]) if row["delta_cells"] is not None else 0
     if dw is not None and abs(dw) >= 1e-6:
         bucket = 0 if dw < 0.0 else 1
-        return (bucket, -abs(dw), -abs(dv), -da, -dc, row["key"])
-    if dv != 0:
-        return (2, 0.0, -abs(dv), -da, -dc, row["key"])
+        return (bucket, -abs(dw), -abs_dv, -da, -dc, row["key"])
+    if abs_dv != 0:
+        return (2, 0.0, -abs_dv, -da, -dc, row["key"])
     return (3, 0.0, 0, -da, -dc, row["key"])
 
 
@@ -327,39 +407,63 @@ def _merge_provenance(
     cand_paths: dict[str, dict[str, Any]],
     base_cells: dict[str, dict[str, Any]],
     cand_cells: dict[str, dict[str, Any]],
-    has_both_cells: bool,
+    compare_timing: bool,
+    compare_cells: bool,
 ) -> list[dict[str, Any]]:
-    keys = set(base_paths) | set(cand_paths) | set(base_cells) | set(cand_cells)
+    if not compare_timing and not compare_cells:
+        return []
+    keys: set[str] = set()
+    if compare_timing:
+        keys |= set(base_paths) | set(cand_paths)
+    if compare_cells:
+        keys |= set(base_cells) | set(cand_cells)
+
     rows: list[dict[str, Any]] = []
     for key in keys:
-        bp = base_paths.get(key)
-        cp = cand_paths.get(key)
-        bc = base_cells.get(key)
-        cc = cand_cells.get(key)
-        base_wns = bp["wns_ns"] if bp else None
-        cand_wns = cp["wns_ns"] if cp else None
-        delta_wns = _opt_delta(cand_wns, base_wns)
-        base_v = bp["violating_paths"] if bp else 0
-        cand_v = cp["violating_paths"] if cp else 0
-        delta_v = cand_v - base_v
-        if has_both_cells:
-            base_c = bc["cells"] if bc else 0
-            cand_c = cc["cells"] if cc else 0
+        bp = base_paths.get(key) if compare_timing else None
+        cp = cand_paths.get(key) if compare_timing else None
+        bc = base_cells.get(key) if compare_cells else None
+        cc = cand_cells.get(key) if compare_cells else None
+
+        if compare_timing:
+            base_wns = bp["wns_ns"] if bp else None
+            cand_wns = cp["wns_ns"] if cp else None
+            delta_wns = _opt_delta(cand_wns, base_wns)
+            base_v: int | None = bp["violating_paths"] if bp else 0
+            cand_v: int | None = cp["violating_paths"] if cp else 0
+            delta_v: int | None = cand_v - base_v
+            wns_changed = (delta_wns is not None and abs(delta_wns) >= 1e-6) or (
+                (base_wns is None) != (cand_wns is None)
+            )
+            viol_changed = delta_v != 0
+        else:
+            base_wns = None
+            cand_wns = None
+            delta_wns = None
+            base_v = None
+            cand_v = None
+            delta_v = None
+            wns_changed = False
+            viol_changed = False
+
+        if compare_cells:
+            base_c: int | None = bc["cells"] if bc else 0
+            cand_c: int | None = cc["cells"] if cc else 0
             base_a = bc["area_um2"] if bc else 0.0
             cand_a = cc["area_um2"] if cc else 0.0
             delta_cells: int | None = cand_c - base_c
             delta_area: float | None = cand_a - base_a
+            cells_changed = bool(delta_cells) or (
+                delta_area is not None and abs(delta_area) >= 1e-6
+            )
         else:
-            base_c = bc["cells"] if bc else None
-            cand_c = cc["cells"] if cc else None
+            base_c = None
+            cand_c = None
             delta_cells = None
             delta_area = None
+            cells_changed = False
 
-        wns_changed = (delta_wns is not None and abs(delta_wns) >= 1e-6) or (
-            (base_wns is None) != (cand_wns is None)
-        )
-        cells_changed = bool(delta_cells) or (delta_area is not None and abs(delta_area) >= 1e-6)
-        if not wns_changed and delta_v == 0 and not cells_changed:
+        if not wns_changed and not viol_changed and not cells_changed:
             continue
 
         rows.append(
@@ -384,11 +488,25 @@ def _merge_provenance(
 def diff_runs(base_dir: Path, cand_dir: Path, check_filter: str = "setup", top: int = 15) -> dict[str, Any]:
     if top < 0:
         raise ValueError(f"--top must be non-negative (got {top})")
-    base = _load_run(base_dir, check_filter)
-    cand = _load_run(cand_dir, check_filter)
+    if not base_dir.is_dir():
+        raise FileNotFoundError(f"Directory does not exist: {base_dir}")
+    if not cand_dir.is_dir():
+        raise FileNotFoundError(f"Directory does not exist: {cand_dir}")
+
+    base_manifest = _load_manifest(base_dir)
+    cand_manifest = _load_manifest(cand_dir)
+    notes: list[str] = []
+    allowed_checks = _resolve_checks(
+        check_filter,
+        _as_str(base_manifest.get("path_delay_type")),
+        _as_str(cand_manifest.get("path_delay_type")),
+        notes,
+    )
+
+    base = _load_run(base_dir, allowed_checks, base_manifest)
+    cand = _load_run(cand_dir, allowed_checks, cand_manifest)
     has_both_cells = base["cell_count"] is not None and cand["cell_count"] is not None
 
-    notes: list[str] = []
     for label, run in (("base", base), ("cand", cand)):
         if run["timing"] is not None and run["timing"] != "current":
             notes.append(f"{label} manifest timing={run['timing']} (not current)")
@@ -402,6 +520,27 @@ def diff_runs(base_dir: Path, cand_dir: Path, check_filter: str = "setup", top: 
     if base["path_max_paths"] != cand["path_max_paths"]:
         notes.append(
             f"path_max_paths differs (base={base['path_max_paths']}, cand={cand['path_max_paths']})"
+        )
+
+    compare_origin_timing = base["has_origin_timing"] and cand["has_origin_timing"]
+    compare_origin_cells = base["has_cell_origin"] and cand["has_cell_origin"]
+    compare_inst_timing = base["has_instance_timing"] and cand["has_instance_timing"]
+    compare_inst_cells = base["has_cell_inst"] and cand["has_cell_inst"]
+    if not compare_origin_timing and not compare_origin_cells and (
+        base["has_origin_timing"]
+        or cand["has_origin_timing"]
+        or base["has_cell_origin"]
+        or cand["has_cell_origin"]
+    ):
+        notes.append("by_rtl_origin omitted: RTL origin attribution is missing on one side")
+    if not compare_inst_timing and not compare_inst_cells and (
+        base["has_instance_timing"]
+        or cand["has_instance_timing"]
+        or base["has_cell_inst"]
+        or cand["has_cell_inst"]
+    ):
+        notes.append(
+            "by_rtl_instance omitted: RTL instance attribution requires cells + provenance on both sides"
         )
 
     summary = {
@@ -501,14 +640,16 @@ def diff_runs(base_dir: Path, cand_dir: Path, check_filter: str = "setup", top: 
         cand["origin_paths"],
         base["cell_origin_stats"],
         cand["cell_origin_stats"],
-        has_both_cells,
+        compare_timing=compare_origin_timing,
+        compare_cells=compare_origin_cells,
     )
     by_rtl_instance = _merge_provenance(
         base["inst_paths"],
         cand["inst_paths"],
         base["cell_inst_stats"],
         cand["cell_inst_stats"],
-        has_both_cells,
+        compare_timing=compare_inst_timing,
+        compare_cells=compare_inst_cells,
     )
 
     return {
@@ -606,10 +747,14 @@ def format_report(diff: dict[str, Any]) -> str:
         lines.append("")
         lines.append(f"{title}:")
         for r in rows:
-            parts = [
-                f"wns {_fmt_num(r['base_wns_ns'])}->{_fmt_num(r['cand_wns_ns'])} ({_fmt_num(r['delta_wns_ns'], signed=True)} ns)",
-                f"viol {r['base_violating_paths']}->{r['cand_violating_paths']} ({r['delta_violating_paths']:+d})",
-            ]
+            parts = []
+            if r["delta_violating_paths"] is not None:
+                parts.append(
+                    f"wns {_fmt_num(r['base_wns_ns'])}->{_fmt_num(r['cand_wns_ns'])} ({_fmt_num(r['delta_wns_ns'], signed=True)} ns)"
+                )
+                parts.append(
+                    f"viol {r['base_violating_paths']}->{r['cand_violating_paths']} ({r['delta_violating_paths']:+d})"
+                )
             if r["delta_cells"] is not None:
                 parts.append(f"cells {r['delta_cells']:+d}")
             if r["delta_area_um2"] is not None:
