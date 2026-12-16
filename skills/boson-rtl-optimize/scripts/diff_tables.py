@@ -408,8 +408,10 @@ def _merge_provenance(
     base_cells: dict[str, dict[str, Any]],
     cand_cells: dict[str, dict[str, Any]],
     compare_timing: bool,
-    compare_cells: bool,
+    base_has_cells: bool,
+    cand_has_cells: bool,
 ) -> list[dict[str, Any]]:
+    compare_cells = base_has_cells and cand_has_cells
     if not compare_timing and not compare_cells:
         return []
     keys: set[str] = set()
@@ -422,8 +424,8 @@ def _merge_provenance(
     for key in keys:
         bp = base_paths.get(key) if compare_timing else None
         cp = cand_paths.get(key) if compare_timing else None
-        bc = base_cells.get(key) if compare_cells else None
-        cc = cand_cells.get(key) if compare_cells else None
+        bc = base_cells.get(key) if base_has_cells else None
+        cc = cand_cells.get(key) if cand_has_cells else None
 
         if compare_timing:
             base_wns = bp["wns_ns"] if bp else None
@@ -446,9 +448,10 @@ def _merge_provenance(
             wns_changed = False
             viol_changed = False
 
+        base_c: int | None = (bc["cells"] if bc else 0) if base_has_cells else None
+        cand_c: int | None = (cc["cells"] if cc else 0) if cand_has_cells else None
         if compare_cells:
-            base_c: int | None = bc["cells"] if bc else 0
-            cand_c: int | None = cc["cells"] if cc else 0
+            assert base_c is not None and cand_c is not None
             base_a = bc["area_um2"] if bc else 0.0
             cand_a = cc["area_um2"] if cc else 0.0
             delta_cells: int | None = cand_c - base_c
@@ -457,8 +460,6 @@ def _merge_provenance(
                 delta_area is not None and abs(delta_area) >= 1e-6
             )
         else:
-            base_c = None
-            cand_c = None
             delta_cells = None
             delta_area = None
             cells_changed = False
@@ -641,7 +642,8 @@ def diff_runs(base_dir: Path, cand_dir: Path, check_filter: str = "setup", top: 
         base["cell_origin_stats"],
         cand["cell_origin_stats"],
         compare_timing=compare_origin_timing,
-        compare_cells=compare_origin_cells,
+        base_has_cells=base["has_cell_origin"],
+        cand_has_cells=cand["has_cell_origin"],
     )
     by_rtl_instance = _merge_provenance(
         base["inst_paths"],
@@ -649,7 +651,8 @@ def diff_runs(base_dir: Path, cand_dir: Path, check_filter: str = "setup", top: 
         base["cell_inst_stats"],
         cand["cell_inst_stats"],
         compare_timing=compare_inst_timing,
-        compare_cells=compare_inst_cells,
+        base_has_cells=base["has_cell_inst"],
+        cand_has_cells=cand["has_cell_inst"],
     )
 
     return {

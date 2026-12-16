@@ -216,6 +216,8 @@ class DiffTablesTests(unittest.TestCase):
             self.assertIsNone(result["summary"]["delta_area_um2"])
             row = result["by_rtl_origin"][0]
             self.assertEqual(row["key"], "alu.sv:5")
+            self.assertEqual(row["base_cells"], 1)
+            self.assertIsNone(row["cand_cells"])
             self.assertIsNone(row["delta_cells"])
             self.assertIsNone(row["delta_area_um2"])
 
