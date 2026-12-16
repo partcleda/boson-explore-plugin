@@ -13,9 +13,12 @@ description: Use when the RTL itself should change, with boson as the judge — 
 | a budgeted search for the best RTL against an objective (max Fmax, min area or min power, with caps), each candidate equivalence-checked | [references/evolve.md](references/evolve.md) |
 
 Both read paths back to source with boson's native RTL traceback:
-[references/rtl-traceback.md](references/rtl-traceback.md). Both can
-iterate on a piece of the block first:
-[references/work-locally.md](references/work-locally.md).
+[references/rtl-traceback.md](references/rtl-traceback.md). On large blocks
+(1M–5M cells), keep per-candidate artifacts compact and reload checkpoints on
+demand with the two-tier session + Parquet loop:
+[references/session-parquet-loop.md](references/session-parquet-loop.md)
+(`scripts/diff_tables.py`). Both modes can iterate on a piece of the block
+first: [references/work-locally.md](references/work-locally.md).
 
 ## Rules for both modes
 

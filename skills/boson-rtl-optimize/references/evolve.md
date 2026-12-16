@@ -93,13 +93,16 @@ something different is not a result.
 ## The loop
 
 1. **Read the critical path first.** Prefer Boson's native
-   `report_timing -format json` from the last candidate run, and
-   `-format rtl` for a readable summary. Inspect `start_rtl`, `end_rtl`
-   and `points[].rtl` for source files, lines and snippets; use path
-   delays and bus-bit groups to choose a hypothesis. Before the first
+   `report_timing -format json -group_by_bus` and `report_bottleneck -by rtl_line`
+   from the last candidate run, and `-format rtl` for a readable summary.
+   Inspect `start_rtl`, `end_rtl`, `points[].rtl`, and per-path delay breakdowns
+   to choose a hypothesis. For multi-iteration comparison and large-block
+   checkpoints, save bounded `write_design_tables` exports (default 200 setup
+   paths) + baseline/best `save_session` checkpoints and compare runs with
+   `scripts/diff_tables.py` — see
+   [session-parquet-loop.md](session-parquet-loop.md). Before the first
    evaluation, read the [native timing traceback guide](rtl-traceback.md)
-   for availability checks, match kinds and missing-data handling. A
-   name match is a source hint, not proof of exact compiler provenance.
+   for availability checks, match kinds and missing-data handling.
 2. **One hypothesis per candidate.** Make one change (or one small
    coherent set) that targets that path. Run the free gate if the change
    is not trivial.

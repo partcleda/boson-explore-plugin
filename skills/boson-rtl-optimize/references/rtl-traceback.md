@@ -28,8 +28,18 @@ its chosen flow:
 update_timing
 if {[report_timing_status -quiet] ne "complete"} { error "Timing did not complete" }
 report_timing -format rtl -max_paths 10 -file timing.rtl
-report_timing -format json -max_paths 10 -file timing.json
+report_timing -format json -group_by_bus -max_paths 10 -file timing.json
+report_bottleneck -by rtl_line -max 15 -format json -file bottleneck.json
+write_design_tables tables/ -tables {paths path_points clocks}
 ```
+
+Use `-group_by_bus` to collapse repeated bus-bit endpoints before materializing
+paths, and `report_bottleneck -by rtl_line|module|cell|net` to rank shared choke
+points across all violating endpoints. Pair these with bounded
+`write_design_tables` (200 worst setup paths by default, 50 MB size guard) and
+`save_session` checkpoints — see
+[session-parquet-loop.md](session-parquet-loop.md) and
+`scripts/diff_tables.py`.
 
 Use the existing `-from`, `-to`, `-through`, `-path_group`, `-nworst`,
 `-max_paths` and `-delay_type min` selectors to focus a path or inspect
@@ -47,20 +57,30 @@ session may have no RTL source index.
 - Check `schema_version` before consuming fields. Check `timing_complete`,
   read `warnings` (a string) and `message` (a nullable string). Incomplete
   timing is not a usable score merely because the process returned zero.
-- `rtl_available` means an RTL source index exists; individual matches may
-  still be null. `source_lookup` identifies name matching in current files.
+- `rtl_available` means an RTL source index or provenance record exists;
+  individual matches may still be null. `source_lookup` is `"provenance"` when
+  the design was compiled with `compile -provenance` and
+  `"name_matches_in_current_source_files"` when falling back to name matching in
+  current files.
 - `paths[]` carries `startpoint`, `endpoint`, `path_group`, `path_type`
   (`max`/`min`), `slack_ns`, `arrival_ns`, `required_ns`, `unconstrained`,
-  `start_rtl`, `end_rtl` and `points`. Times are **ns**. Unavailable values
-  are null; unconstrained paths have null slack and required time. Never
-  coerce these values to zero or count an empty path sample as timing met.
+  `start_rtl`, `end_rtl`, `points`, and (on newer builds) `start_provenance`,
+  `end_provenance`, and `breakdown` (`logic_ns`, `buffer_ns`, `wire_ns`,
+  `macro_io_ns`, `stage_count`, `buffer_count`, `repair_inserted_count`,
+  `vt_counts`). Times are **ns**. Unavailable values are null; unconstrained
+  paths have null slack and required time. Never coerce these values to zero or
+  count an empty path sample as timing met.
 - `points[]` contains `point`, `net`, `increment_ns`, `arrival_ns`,
-  `fanout` and `rtl`. Follow large point delays and fanout to the associated
-  source hints. Missing point values do not imply zero delay or fanout.
+  `fanout`, `rtl`, and (when available) `lib_cell`, `vt_class`, and
+  `provenance` (`file`, `line`, `module`, `instance`, `construct`, `signal`,
+  datapath `block` + `architecture`, `exact`, `basis`, `inserted_by`,
+  `logic_of`). Follow large point delays and fanout to the associated source
+  locations. Missing point values do not imply zero delay or fanout.
 - `start_rtl`, `end_rtl` and each point's `rtl` are either null or a match
   with `kind`, `name`, `module`, `instance`, `file`, `line` (1-based), and
   `text` (the source snippet). Inspect the source and surrounding logic
-  before editing; all matches are lookup hints rather than compiler spans.
+  before editing; name matches without `-provenance` are lookup hints rather
+  than compiler spans.
 
 | `kind` | How to use the match |
 |---|---|
@@ -89,13 +109,16 @@ probe schema. Its `--diff` expects that probe schema, not native Boson JSON.
 
 ## Restored sessions and contradictory attribution
 
-A checkpoint may retain a netlist but omit detailed `report_provenance`
-records. Collect cell stories before saving/exiting the original compile.
-After restore, run `update_timing` and require complete timing. Archived
-stories may be joined only after checking experiment identity and matching
-ordered data-pin paths; ignore JSON net rows and differences in launch-clock
-pin presentation for that comparison. Coverage is necessary, not proof of
-correct source attribution.
+`save_session` persists `compile -provenance` records in the design snapshot, so
+reloading a checkpoint with `load_session` preserves `report_provenance`,
+provenance-enriched `report_timing -format json`, and provenance columns in
+`write_design_tables` (`cells.rtl_origin`, `cells.rtl_instance`,
+`cells.inserted_by`, `cells.datapath_block`, and `path_points.rtl_origin` /
+`path_points.cell_id`). After `load_session`, `write_design_tables`
+automatically restores live timing when `arcs`, `paths`, or `path_points` are
+requested. Older sessions saved without provenance still load cleanly with null
+provenance fields; verify `manifest.json`'s `"provenance"` flag and
+`report_timing_status -quiet` before trusting results.
 
 Check netlist fanins when a source hint conflicts with the path's function.
 A long mux/priority chain attributed to a small arithmetic operator may be
