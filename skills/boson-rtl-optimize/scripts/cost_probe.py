@@ -253,6 +253,22 @@ def compare(args):
                 baseline=baseline, candidate=candidate, saving=baseline[metric] - candidate[metric])
 
 
+def summary(score):
+    """Keep design totals distinct from attribution in the search loop."""
+    brief = {key: score[key] for key in ("status", "objective", "track", "init", "metric", "saving")}
+    for side in ("baseline", "candidate"):
+        run = score[side]
+        keys = ("topology", "fingerprint", "area_um2", "setup_wns_ns", "hold_wns_ns",
+                "mean_total_w", "mean_leakage_w")
+        brief[side] = {k: run[k] for k in keys if k in run}
+        if "workloads" in run:
+            brief[side]["workloads"] = {
+                name: {k: data[k] for k in ("total_w", "leakage_w") if k in data}
+                for name, data in run["workloads"].items()
+            }
+    return brief
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--boson", default=os.environ.get("BOSON_BIN", "boson"), help="PATH command or absolute executable")
@@ -267,6 +283,8 @@ def parse_args(argv=None):
     parser.add_argument("--workload", nargs=3, action="append", default=[],
                         metavar=("NAME", "GOLD_VCD", "CANDIDATE_VCD"))
     parser.add_argument("--timeout", type=int, default=300, help="seconds per full run")
+    parser.add_argument("--summary", action="store_true",
+                        help="print only design costs and timing, keeping the full score.json on disk")
     parser.add_argument("--out", type=Path, required=True, help="new directory for logs and reports")
     parser.add_argument("--init", choices=("unknown", "zero"), default="unknown",
                         help="initial state assumption for both proofs")
@@ -288,9 +306,10 @@ def main():
     except (ValueError, OSError, KeyError, TypeError, csv.Error, subprocess.SubprocessError) as error:
         print(json.dumps(dict(status="unscored", reason=str(error))), file=sys.stderr)
         return 1
-    output = json.dumps(dict(status="eligible", **result), indent=2, allow_nan=False)
+    score = dict(status="eligible", **result)
+    output = json.dumps(score, indent=2, allow_nan=False)
     (args.out / "score.json").write_text(output + "\n")
-    print(output)
+    print(json.dumps(summary(score), allow_nan=False) if args.summary else output)
     return 0
 
 

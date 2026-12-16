@@ -353,9 +353,16 @@ The joint track also allows one adder topology override, for example
 python3 scripts/cost_probe.py --top dut --gold original.sv --candidate revised.sv \
   --liberty cells.lib --sdc fixed.sdc --track rtl --objective power --scope tb/dut \
   --workload idle gold_idle.vcd revised_idle.vcd \
-  --workload busy gold_busy.vcd revised_busy.vcd --out replay-01
+  --workload busy gold_busy.vcd revised_busy.vcd --out replay-01 --summary
 ```
 
+* `--summary` prints one JSON record and preserves the full `score.json`.
+  Compare `baseline` and `candidate` using the key named by `metric`.
+  Read individual workloads under `candidate.workloads`. When parsing
+  `as_json report_power` directly, select `data.total_w` on the
+  `report_power` envelope. A recursive search for `total_w` also finds
+  group subtotals. Keep every eligible result and select the best score
+  for the requested objective after the search.
 * `area` minimizes mapped cell area in µm². Workloads are optional.
 * `power` minimizes the equal-weight mean of total watts across workloads.
   `leakage` scores the mean leakage watts separately on those workloads.

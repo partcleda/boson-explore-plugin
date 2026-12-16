@@ -76,6 +76,20 @@ class CostReplayTest(unittest.TestCase):
         self.assertIsNone(data["workloads"]["idle"]["by_origin"][0]["rtl_origin"])
         self.assertEqual(data["workloads"]["idle"]["unowned_switching"]["clock_w"], 1)
 
+    def test_summary_uses_design_costs_and_keeps_the_full_score(self):
+        replay = dict(topology="auto", **self.collect())
+        score = dict(status="eligible", objective="power", track="rtl", init="unknown",
+                     metric="mean_total_w", saving=0.0, baseline=replay, candidate=replay)
+        brief = probe.summary(score)
+        self.assertEqual(brief["candidate"]["mean_total_w"], 5.5)
+        self.assertEqual(brief["baseline"]["workloads"]["busy"], {"total_w": 6, "leakage_w": 2})
+        self.assertNotIn("by_origin", json.dumps(brief))
+        self.assertIn("by_origin", score["candidate"]["workloads"]["busy"])
+        area = dict(topology="auto", area_um2=2, by_origin=[])
+        self.assertEqual(probe.summary(dict(score, objective="area", metric="area_um2",
+                                            baseline=area, candidate=area))["candidate"],
+                         {"topology": "auto", "area_um2": 2})
+
     def test_degraded_timing_and_uninitialized_state(self):
         (self.root / "timing.status").write_text("degraded")
         with self.assertRaisesRegex(ValueError, "incomplete timing"):
@@ -130,6 +144,9 @@ class CostReplayTest(unittest.TestCase):
         result = probe.collect(self.root, self.traces, "tb/dut", "leakage")
         self.assertEqual(result["mean_leakage_w"], 1.5)
         self.assertNotIn("mean_total_w", result)
+        brief = probe.summary(dict(status="eligible", objective="leakage", track="rtl", init="unknown",
+                                   metric="mean_leakage_w", saving=0, baseline=result, candidate=result))
+        self.assertEqual(brief["candidate"]["workloads"]["idle"], {"leakage_w": 1})
         cells.write_text("lib_cell_id,rtl_origin,area_um2,static_power_w\n0,,2,0\n")
         with self.assertRaisesRegex(ValueError, "attributed"):
             self.collect()
