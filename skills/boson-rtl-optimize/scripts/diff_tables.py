@@ -16,20 +16,36 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+PATHS_COLS = ("path_id", "check", "endpoint", "slack_ps")
+POINTS_COLS = ("path_id", "cell_id", "rtl_origin")
+CELLS_COLS = ("cell_id", "area_um2", "rtl_origin", "rtl_instance")
 
-def _load_parquet_rows(path: Path) -> list[dict[str, Any]]:
+
+def _load_parquet_rows(path: Path, columns: tuple[str, ...]) -> list[dict[str, Any]]:
     try:
         import pyarrow.parquet as pq  # type: ignore[import-not-found]
 
-        return pq.read_table(path).to_pylist()
+        try:
+            avail = set(pq.read_schema(path).names)
+            selected = [c for c in columns if c in avail]
+            return pq.read_table(path, columns=selected).to_pylist()
+        except Exception as exc:
+            raise RuntimeError(f"Cannot read Parquet file '{path}': {exc}") from exc
     except ImportError:
         pass
     try:
         import duckdb  # type: ignore[import-not-found]
 
-        rel = duckdb.read_parquet(str(path))
-        cols = rel.columns
-        return [dict(zip(cols, row)) for row in rel.fetchall()]
+        try:
+            rel = duckdb.read_parquet(str(path))
+            avail = set(rel.columns)
+            selected = [c for c in columns if c in avail]
+            if not selected:
+                return [{} for _ in range(rel.count("*").fetchone()[0])]
+            proj = rel.project(", ".join(f'"{c}"' for c in selected))
+            return [dict(zip(selected, row)) for row in proj.fetchall()]
+        except Exception as exc:
+            raise RuntimeError(f"Cannot read Parquet file '{path}': {exc}") from exc
     except ImportError as exc:
         raise RuntimeError(
             f"Cannot read Parquet file '{path}': neither 'pyarrow' nor 'duckdb' is installed. "
@@ -38,8 +54,8 @@ def _load_parquet_rows(path: Path) -> list[dict[str, Any]]:
         ) from exc
 
 
-def _parse_csv_value(raw: str, col_type: str | None) -> Any:
-    if raw == "":
+def _parse_csv_value(raw: str | None, col_type: str | None) -> Any:
+    if raw is None or raw == "":
         return None
     if col_type in ("uint32", "int32"):
         try:
@@ -49,7 +65,7 @@ def _parse_csv_value(raw: str, col_type: str | None) -> Any:
     if col_type in ("float32", "float64"):
         try:
             val = float(raw)
-            return None if math.isnan(val) else val
+            return val if math.isfinite(val) else None
         except ValueError:
             return raw
     if col_type == "bool":
@@ -62,33 +78,58 @@ def _load_csv_schema(directory: Path) -> dict[tuple[str, str], str]:
     if not schema_path.exists():
         return {}
     types: dict[tuple[str, str], str] = {}
-    with schema_path.open("r", encoding="utf-8", newline="") as f:
-        for row in csv.DictReader(f):
-            t = row.get("table")
-            c = row.get("column")
-            ty = row.get("type")
-            if t and c and ty:
-                types[(t, c)] = ty
+    try:
+        with schema_path.open("r", encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                t = row.get("table")
+                c = row.get("column")
+                ty = row.get("type")
+                if t and c and ty:
+                    types[(t, c)] = ty
+    except (OSError, csv.Error) as exc:
+        raise RuntimeError(f"Cannot read schema file '{schema_path}': {exc}") from exc
     return types
 
 
-def _load_table(directory: Path, name: str, csv_schema: dict[tuple[str, str], str]) -> list[dict[str, Any]] | None:
-    pq_path = directory / f"{name}.parquet"
-    if pq_path.exists():
-        return _load_parquet_rows(pq_path)
-    csv_path = directory / f"{name}.csv"
-    if csv_path.exists():
-        rows: list[dict[str, Any]] = []
-        with csv_path.open("r", encoding="utf-8", newline="") as f:
+def _load_csv_rows(
+    path: Path,
+    name: str,
+    columns: tuple[str, ...],
+    csv_schema: dict[tuple[str, str], str],
+) -> list[dict[str, Any]]:
+    wanted = set(columns)
+    rows: list[dict[str, Any]] = []
+    try:
+        with path.open("r", encoding="utf-8", newline="") as f:
             reader = csv.DictReader(f)
             for raw_row in reader:
                 rows.append(
                     {
                         col: _parse_csv_value(val, csv_schema.get((name, col)))
                         for col, val in raw_row.items()
+                        if col in wanted
                     }
                 )
-        return rows
+    except (OSError, csv.Error) as exc:
+        raise RuntimeError(f"Cannot read CSV file '{path}': {exc}") from exc
+    return rows
+
+
+def _load_table(
+    directory: Path,
+    name: str,
+    columns: tuple[str, ...],
+    preferred_format: str | None,
+    csv_schema: dict[tuple[str, str], str],
+) -> list[dict[str, Any]] | None:
+    pq_path = directory / f"{name}.parquet"
+    csv_path = directory / f"{name}.csv"
+    order = ("csv", "parquet") if preferred_format == "csv" else ("parquet", "csv")
+    for fmt in order:
+        if fmt == "parquet" and pq_path.exists():
+            return _load_parquet_rows(pq_path, columns)
+        if fmt == "csv" and csv_path.exists():
+            return _load_csv_rows(csv_path, name, columns, csv_schema)
     return None
 
 
@@ -99,7 +140,7 @@ def _as_float(value: Any) -> float | None:
         v = float(value)
     except (TypeError, ValueError):
         return None
-    return None if math.isnan(v) else v
+    return v if math.isfinite(v) else None
 
 
 def _as_int(value: Any) -> int | None:
@@ -118,23 +159,36 @@ def _as_str(value: Any) -> str | None:
     return s if s else None
 
 
+def _load_manifest(directory: Path) -> dict[str, Any]:
+    manifest_path = directory / "manifest.json"
+    if not manifest_path.exists():
+        return {}
+    try:
+        parsed = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Cannot parse '{manifest_path}': {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise RuntimeError(f"Manifest '{manifest_path}' must be a JSON object.")
+    return parsed
+
+
 def _load_run(directory: Path, check_filter: str) -> dict[str, Any]:
     if not directory.is_dir():
         raise FileNotFoundError(f"Directory does not exist: {directory}")
-    manifest_path = directory / "manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+    manifest = _load_manifest(directory)
+    preferred_fmt = _as_str(manifest.get("format"))
     csv_schema = _load_csv_schema(directory)
 
-    paths_rows = _load_table(directory, "paths", csv_schema)
+    paths_rows = _load_table(directory, "paths", PATHS_COLS, preferred_fmt, csv_schema)
     if paths_rows is None:
         raise FileNotFoundError(
             f"Missing paths.parquet / paths.csv in '{directory}'. "
             "Include 'paths' in write_design_tables -tables."
         )
-    points_rows = _load_table(directory, "path_points", csv_schema)
-    cells_rows = _load_table(directory, "cells", csv_schema)
+    points_rows = _load_table(directory, "path_points", POINTS_COLS, preferred_fmt, csv_schema)
+    cells_rows = _load_table(directory, "cells", CELLS_COLS, preferred_fmt, csv_schema)
 
-    filtered_paths: list[dict[str, Any]] = []
+    filtered_path_count = 0
     endpoints: dict[tuple[str, str], dict[str, Any]] = {}
     path_by_id: dict[int, dict[str, Any]] = {}
 
@@ -142,6 +196,7 @@ def _load_run(directory: Path, check_filter: str) -> dict[str, Any]:
         check = _as_str(row.get("check")) or "setup"
         if check_filter != "all" and check != check_filter:
             continue
+        filtered_path_count += 1
         slack_ps = _as_float(row.get("slack_ps"))
         endpoint = _as_str(row.get("endpoint")) or "<unknown>"
         pid = _as_int(row.get("path_id"))
@@ -149,12 +204,9 @@ def _load_run(directory: Path, check_filter: str) -> dict[str, Any]:
             "path_id": pid,
             "check": check,
             "endpoint": endpoint,
-            "startpoint": _as_str(row.get("startpoint")),
-            "path_group": _as_str(row.get("path_group")),
             "slack_ps": slack_ps,
             "slack_ns": slack_ps / 1000.0 if slack_ps is not None else None,
         }
-        filtered_paths.append(entry)
         if pid is not None:
             path_by_id[pid] = entry
         key = (check, endpoint)
@@ -164,12 +216,12 @@ def _load_run(directory: Path, check_filter: str) -> dict[str, Any]:
         ):
             endpoints[key] = entry
 
-    slacks_ps = [p["slack_ps"] for p in filtered_paths if p["slack_ps"] is not None]
+    slacks_ps = [ep["slack_ps"] for ep in endpoints.values() if ep["slack_ps"] is not None]
     violating = [s for s in slacks_ps if s < 0.0]
     wns_ns = min(slacks_ps) / 1000.0 if slacks_ps else None
     tns_ns = sum(violating) / 1000.0 if slacks_ps else None
 
-    cell_by_id: dict[int, dict[str, Any]] = {}
+    cell_by_id: dict[int, tuple[str | None, str | None]] = {}
     cell_count: int | None = None
     total_area_um2: float | None = None
     cell_origin_stats: dict[str, dict[str, Any]] = defaultdict(lambda: {"cells": 0, "area_um2": 0.0})
@@ -183,14 +235,8 @@ def _load_run(directory: Path, check_filter: str) -> dict[str, Any]:
             area_sum += area
             origin = _as_str(row.get("rtl_origin"))
             inst = _as_str(row.get("rtl_instance"))
-            if cid is not None:
-                cell_by_id[cid] = {
-                    "rtl_origin": origin,
-                    "rtl_instance": inst,
-                    "inserted_by": _as_str(row.get("inserted_by")),
-                    "datapath_block": _as_str(row.get("datapath_block")),
-                    "area_um2": area,
-                }
+            if cid is not None and (origin is not None or inst is not None):
+                cell_by_id[cid] = (origin, inst)
             if origin:
                 cell_origin_stats[origin]["cells"] += 1
                 cell_origin_stats[origin]["area_um2"] += area
@@ -210,10 +256,10 @@ def _load_run(directory: Path, check_filter: str) -> dict[str, Any]:
             cid = _as_int(row.get("cell_id"))
             inst = None
             if cid is not None and cid in cell_by_id:
-                cell_meta = cell_by_id[cid]
+                cell_origin, cell_inst = cell_by_id[cid]
                 if origin is None:
-                    origin = cell_meta["rtl_origin"]
-                inst = cell_meta["rtl_instance"]
+                    origin = cell_origin
+                inst = cell_inst
             if origin:
                 origin_paths[origin].add(pid)
             if inst:
@@ -236,10 +282,13 @@ def _load_run(directory: Path, check_filter: str) -> dict[str, Any]:
 
     return {
         "dir": str(directory),
-        "design": manifest.get("design"),
-        "timing": manifest.get("timing"),
+        "design": _as_str(manifest.get("design")),
+        "timing": _as_str(manifest.get("timing")),
         "provenance": manifest.get("provenance"),
-        "path_count": len(filtered_paths),
+        "path_max_paths": _as_int(manifest.get("path_max_paths")),
+        "path_delay_type": _as_str(manifest.get("path_delay_type")),
+        "path_count": filtered_path_count,
+        "endpoint_count": len(endpoints),
         "violating_paths": len(violating),
         "wns_ns": wns_ns,
         "tns_ns": tns_ns,
@@ -256,7 +305,21 @@ def _load_run(directory: Path, check_filter: str) -> dict[str, Any]:
 def _opt_delta(cand: float | None, base: float | None) -> float | None:
     if cand is None or base is None:
         return None
-    return cand - base
+    d = cand - base
+    return d if math.isfinite(d) else None
+
+
+def _provenance_sort_key(row: dict[str, Any]) -> tuple[Any, ...]:
+    dw = row["delta_wns_ns"]
+    dv = row["delta_violating_paths"]
+    da = abs(row["delta_area_um2"]) if row["delta_area_um2"] is not None else 0.0
+    dc = abs(row["delta_cells"]) if row["delta_cells"] is not None else 0
+    if dw is not None and abs(dw) >= 1e-6:
+        bucket = 0 if dw < 0.0 else 1
+        return (bucket, -abs(dw), -abs(dv), -da, -dc, row["key"])
+    if dv != 0:
+        return (2, 0.0, -abs(dv), -da, -dc, row["key"])
+    return (3, 0.0, 0, -da, -dc, row["key"])
 
 
 def _merge_provenance(
@@ -264,6 +327,7 @@ def _merge_provenance(
     cand_paths: dict[str, dict[str, Any]],
     base_cells: dict[str, dict[str, Any]],
     cand_cells: dict[str, dict[str, Any]],
+    has_both_cells: bool,
 ) -> list[dict[str, Any]]:
     keys = set(base_paths) | set(cand_paths) | set(base_cells) | set(cand_cells)
     rows: list[dict[str, Any]] = []
@@ -277,20 +341,27 @@ def _merge_provenance(
         delta_wns = _opt_delta(cand_wns, base_wns)
         base_v = bp["violating_paths"] if bp else 0
         cand_v = cp["violating_paths"] if cp else 0
-        base_c = bc["cells"] if bc else None
-        cand_c = cc["cells"] if cc else None
-        base_a = bc["area_um2"] if bc else None
-        cand_a = cc["area_um2"] if cc else None
-        delta_area = (
-            (cand_a or 0.0) - (base_a or 0.0)
-            if (base_a is not None or cand_a is not None)
-            else None
+        delta_v = cand_v - base_v
+        if has_both_cells:
+            base_c = bc["cells"] if bc else 0
+            cand_c = cc["cells"] if cc else 0
+            base_a = bc["area_um2"] if bc else 0.0
+            cand_a = cc["area_um2"] if cc else 0.0
+            delta_cells: int | None = cand_c - base_c
+            delta_area: float | None = cand_a - base_a
+        else:
+            base_c = bc["cells"] if bc else None
+            cand_c = cc["cells"] if cc else None
+            delta_cells = None
+            delta_area = None
+
+        wns_changed = (delta_wns is not None and abs(delta_wns) >= 1e-6) or (
+            (base_wns is None) != (cand_wns is None)
         )
-        delta_cells = (
-            (cand_c or 0) - (base_c or 0)
-            if (base_c is not None or cand_c is not None)
-            else None
-        )
+        cells_changed = bool(delta_cells) or (delta_area is not None and abs(delta_area) >= 1e-6)
+        if not wns_changed and delta_v == 0 and not cells_changed:
+            continue
+
         rows.append(
             {
                 "key": key,
@@ -299,33 +370,51 @@ def _merge_provenance(
                 "delta_wns_ns": delta_wns,
                 "base_violating_paths": base_v,
                 "cand_violating_paths": cand_v,
-                "delta_violating_paths": cand_v - base_v,
+                "delta_violating_paths": delta_v,
                 "base_cells": base_c,
                 "cand_cells": cand_c,
                 "delta_cells": delta_cells,
                 "delta_area_um2": delta_area,
             }
         )
-    rows.sort(
-        key=lambda r: (
-            r["delta_wns_ns"] if r["delta_wns_ns"] is not None else 0.0,
-            -(abs(r["delta_violating_paths"])),
-            -(abs(r["delta_area_um2"]) if r["delta_area_um2"] is not None else 0.0),
-            r["key"],
-        )
-    )
+    rows.sort(key=_provenance_sort_key)
     return rows
 
 
-def diff_runs(base_dir: Path, cand_dir: Path, check_filter: str = "all", top: int = 15) -> dict[str, Any]:
+def diff_runs(base_dir: Path, cand_dir: Path, check_filter: str = "setup", top: int = 15) -> dict[str, Any]:
+    if top < 0:
+        raise ValueError(f"--top must be non-negative (got {top})")
     base = _load_run(base_dir, check_filter)
     cand = _load_run(cand_dir, check_filter)
+    has_both_cells = base["cell_count"] is not None and cand["cell_count"] is not None
+
+    notes: list[str] = []
+    for label, run in (("base", base), ("cand", cand)):
+        if run["timing"] is not None and run["timing"] != "current":
+            notes.append(f"{label} manifest timing={run['timing']} (not current)")
+        if run["provenance"] is False:
+            notes.append(f"{label} compiled without -provenance")
+        cap = run["path_max_paths"]
+        if cap is not None and run["violating_paths"] >= cap and cap > 0:
+            notes.append(
+                f"{label} violating paths saturated at exported cap ({cap}); sample TNS is a lower bound"
+            )
+    if base["path_max_paths"] != cand["path_max_paths"]:
+        notes.append(
+            f"path_max_paths differs (base={base['path_max_paths']}, cand={cand['path_max_paths']})"
+        )
 
     summary = {
         "check_filter": check_filter,
         "base_dir": base["dir"],
         "cand_dir": cand["dir"],
         "design": cand["design"] or base["design"],
+        "base_timing": base["timing"],
+        "cand_timing": cand["timing"],
+        "base_provenance": base["provenance"],
+        "cand_provenance": cand["provenance"],
+        "base_path_max_paths": base["path_max_paths"],
+        "cand_path_max_paths": cand["path_max_paths"],
         "base_wns_ns": base["wns_ns"],
         "cand_wns_ns": cand["wns_ns"],
         "delta_wns_ns": _opt_delta(cand["wns_ns"], base["wns_ns"]),
@@ -339,14 +428,13 @@ def diff_runs(base_dir: Path, cand_dir: Path, check_filter: str = "all", top: in
         "cand_paths": cand["path_count"],
         "base_cells": base["cell_count"],
         "cand_cells": cand["cell_count"],
-        "delta_cells": (
-            cand["cell_count"] - base["cell_count"]
-            if base["cell_count"] is not None and cand["cell_count"] is not None
-            else None
-        ),
+        "delta_cells": cand["cell_count"] - base["cell_count"] if has_both_cells else None,
         "base_area_um2": base["total_area_um2"],
         "cand_area_um2": cand["total_area_um2"],
-        "delta_area_um2": _opt_delta(cand["total_area_um2"], base["total_area_um2"]),
+        "delta_area_um2": _opt_delta(cand["total_area_um2"], base["total_area_um2"])
+        if has_both_cells
+        else None,
+        "notes": notes,
     }
 
     all_ep_keys = set(base["endpoints"]) | set(cand["endpoints"])
@@ -391,17 +479,19 @@ def diff_runs(base_dir: Path, cand_dir: Path, check_filter: str = "all", top: in
                 }
             )
 
-    regressed.sort(key=lambda r: (r["delta_ns"], r["endpoint"]))
-    improved.sort(key=lambda r: (-r["delta_ns"], r["endpoint"]))
+    regressed.sort(key=lambda r: (r["delta_ns"], r["check"], r["endpoint"]))
+    improved.sort(key=lambda r: (-r["delta_ns"], r["check"], r["endpoint"]))
     new_endpoints.sort(
         key=lambda r: (
             r["cand_slack_ns"] if r["cand_slack_ns"] is not None else float("inf"),
+            r["check"],
             r["endpoint"],
         )
     )
     resolved_endpoints.sort(
         key=lambda r: (
             r["base_slack_ns"] if r["base_slack_ns"] is not None else float("inf"),
+            r["check"],
             r["endpoint"],
         )
     )
@@ -411,12 +501,14 @@ def diff_runs(base_dir: Path, cand_dir: Path, check_filter: str = "all", top: in
         cand["origin_paths"],
         base["cell_origin_stats"],
         cand["cell_origin_stats"],
+        has_both_cells,
     )
     by_rtl_instance = _merge_provenance(
         base["inst_paths"],
         cand["inst_paths"],
         base["cell_inst_stats"],
         cand["cell_inst_stats"],
+        has_both_cells,
     )
 
     return {
@@ -451,9 +543,9 @@ def format_report(diff: dict[str, Any]) -> str:
         f"  base: {s['base_dir']}",
         f"  cand: {s['cand_dir']}",
         "",
-        "Summary:",
+        "Summary (over exported paths):",
         f"  WNS (ns)        : {_fmt_num(s['base_wns_ns'])} -> {_fmt_num(s['cand_wns_ns'])} ({_fmt_num(s['delta_wns_ns'], signed=True)})",
-        f"  TNS (ns)        : {_fmt_num(s['base_tns_ns'])} -> {_fmt_num(s['cand_tns_ns'])} ({_fmt_num(s['delta_tns_ns'], signed=True)})",
+        f"  Sample TNS (ns) : {_fmt_num(s['base_tns_ns'])} -> {_fmt_num(s['cand_tns_ns'])} ({_fmt_num(s['delta_tns_ns'], signed=True)})",
         f"  Violating paths : {s['base_violating_paths']} -> {s['cand_violating_paths']} ({s['delta_violating_paths']:+d})  [exported: {s['base_paths']} -> {s['cand_paths']}]",
     ]
     if s["base_cells"] is not None or s["cand_cells"] is not None:
@@ -464,6 +556,10 @@ def format_report(diff: dict[str, Any]) -> str:
         lines.append(
             f"  Area (um2)      : {_fmt_num(s['base_area_um2'], digits=2)} -> {_fmt_num(s['cand_area_um2'], digits=2)} ({_fmt_num(s['delta_area_um2'], signed=True, digits=2)})"
         )
+    if s["notes"]:
+        lines.append("Notes:")
+        for note in s["notes"]:
+            lines.append(f"  - {note}")
 
     ep = diff["endpoints"]
     counts = ep["counts"]
@@ -535,8 +631,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check",
         choices=("setup", "hold", "all"),
-        default="all",
-        help="Filter paths by timing check type (default: all)",
+        default="setup",
+        help="Filter paths by timing check type (default: setup)",
     )
     parser.add_argument(
         "--top",
@@ -550,13 +646,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Emit structured JSON instead of a text report",
     )
     args = parser.parse_args(argv)
+    if args.top < 0:
+        parser.error(f"--top must be non-negative (got {args.top})")
     try:
         result = diff_runs(args.base_dir, args.cand_dir, check_filter=args.check, top=args.top)
-    except (FileNotFoundError, RuntimeError) as exc:
+    except (FileNotFoundError, RuntimeError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if args.json:
-        print(json.dumps(result, indent=2))
+        print(json.dumps(result, indent=2, allow_nan=False))
     else:
         print(format_report(result))
     return 0

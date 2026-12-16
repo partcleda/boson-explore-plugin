@@ -18,7 +18,7 @@ if {[report_timing_status -quiet] ne "complete"} { error "Timing did not complet
 # 1. Compact QoR scoreboard (WNS, TNS, violating endpoints, cell/area mix)
 report_qor -summary > iter_${N}/qor.rpt
 
-# 2. Structured critical paths + shared choke points (PR #19956)
+# 2. Structured critical paths + shared choke points
 report_timing -format json -group_by_bus -max_paths 10 -file iter_${N}/timing.json
 report_bottleneck -by rtl_line -max 15 -format json -file iter_${N}/bottleneck.json
 
@@ -39,10 +39,11 @@ write_design_tables iter_${N}/tables -tables {paths path_points clocks}
 save_session checkpoints/best.bsn
 ```
 
-`save_session` persists `compile -provenance` data (`NetlistProvenance`,
-elaborated origins, datapath blocks, and post-map cell edit history) inside the
-design snapshot, so reloading a checkpoint preserves `report_provenance` and
-provenance-enriched `write_design_tables` without recompiling RTL.
+`save_session` persists `compile -provenance` records (elaborated origins,
+datapath blocks, and post-map cell edit history) inside the design snapshot, so
+reloading a checkpoint preserves `report_provenance` and provenance-enriched
+`write_design_tables` without recompiling RTL. Check `help write_design_tables`
+and `help report_bottleneck` on older Boson builds to confirm flag support.
 
 ## Comparing two runs (`diff_tables.py`)
 
@@ -65,8 +66,9 @@ python3 skills/boson-rtl-optimize/scripts/diff_tables.py \
      `rtl_origin` (`file:line`) from `path_points`, plus cell-count and area
      shifts grouped by `rtl_origin` and `rtl_instance` (module hierarchy) when
      `cells` is present.
-- Pass `--json` for machine-readable output, `--check setup|hold|all` to filter
-  checks, and `--top N` to control how many rows each section prints.
+- Pass `--json` for machine-readable output, `--check setup|hold|all` (default
+  `setup` so setup and hold slacks are not mixed), and `--top N` to control how
+  many rows each section prints.
 
 ## Tier 2 — On-demand deep dive from a saved session
 

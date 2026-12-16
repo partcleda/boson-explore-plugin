@@ -57,20 +57,30 @@ session may have no RTL source index.
 - Check `schema_version` before consuming fields. Check `timing_complete`,
   read `warnings` (a string) and `message` (a nullable string). Incomplete
   timing is not a usable score merely because the process returned zero.
-- `rtl_available` means an RTL source index exists; individual matches may
-  still be null. `source_lookup` identifies name matching in current files.
+- `rtl_available` means an RTL source index or provenance record exists;
+  individual matches may still be null. `source_lookup` is `"provenance"` when
+  the design was compiled with `compile -provenance` and
+  `"name_matches_in_current_source_files"` when falling back to name matching in
+  current files.
 - `paths[]` carries `startpoint`, `endpoint`, `path_group`, `path_type`
   (`max`/`min`), `slack_ns`, `arrival_ns`, `required_ns`, `unconstrained`,
-  `start_rtl`, `end_rtl` and `points`. Times are **ns**. Unavailable values
-  are null; unconstrained paths have null slack and required time. Never
-  coerce these values to zero or count an empty path sample as timing met.
+  `start_rtl`, `end_rtl`, `points`, and (on newer builds) `start_provenance`,
+  `end_provenance`, and `breakdown` (`logic_ns`, `buffer_ns`, `wire_ns`,
+  `macro_io_ns`, `stage_count`, `buffer_count`, `repair_inserted_count`,
+  `vt_counts`). Times are **ns**. Unavailable values are null; unconstrained
+  paths have null slack and required time. Never coerce these values to zero or
+  count an empty path sample as timing met.
 - `points[]` contains `point`, `net`, `increment_ns`, `arrival_ns`,
-  `fanout` and `rtl`. Follow large point delays and fanout to the associated
-  source hints. Missing point values do not imply zero delay or fanout.
+  `fanout`, `rtl`, and (when available) `lib_cell`, `vt_class`, and
+  `provenance` (`file`, `line`, `module`, `instance`, `construct`, `signal`,
+  datapath `block` + `architecture`, `exact`, `basis`, `inserted_by`,
+  `logic_of`). Follow large point delays and fanout to the associated source
+  locations. Missing point values do not imply zero delay or fanout.
 - `start_rtl`, `end_rtl` and each point's `rtl` are either null or a match
   with `kind`, `name`, `module`, `instance`, `file`, `line` (1-based), and
   `text` (the source snippet). Inspect the source and surrounding logic
-  before editing; all matches are lookup hints rather than compiler spans.
+  before editing; name matches without `-provenance` are lookup hints rather
+  than compiler spans.
 
 | `kind` | How to use the match |
 |---|---|
