@@ -7,7 +7,7 @@ something different is not a result.
 
 ## Set up before the first edit
 
-- **Objective**, pick one: max Fmax, min area, or min power. Optionally add
+- **Objective**, pick one: max Fmax, min area, min workload power, or min leakage. Optionally add
   caps on the others (e.g. maximise Fmax with area ≤ baseline + 15 %).
   - Fmax = 1 / (T − WNS), with T the clock period and WNS the worst setup
     slack after the frozen flow, both in ns.
@@ -16,8 +16,10 @@ something different is not a result.
 - **Budget**: a fixed number of scored evaluations, plus a wall-clock cap.
   Gate-only runs (no boson) are free.
 - **Freeze** the SDC, the clock, the Liberty set and the flow script.
-  Record their hashes. Only the design's own RTL files are editable.
-- **Pick the clock so the baseline clearly misses it** (tens of percent
+  Record their hashes. For cost objectives choose a baseline meeting
+  setup, hold and design rules. Freeze the workload and initial-state
+  assumption. Use separate budgets for RTL-only and joint tuning.
+- **For Fmax, pick a clock the baseline clearly misses** (tens of percent
   short). Repair stops once timing is met, so at a loose clock every good
   candidate saturates at 1/T and the loop ends up ranking noise.
 - Work on a git branch with a clean tree. Score the unmodified RTL first
@@ -77,7 +79,8 @@ something different is not a result.
 ## Anti-gaming
 
 - Don't touch the SDC, the clock, I/O delays, case analysis, or the flow
-  script. Only RTL edits count.
+  script. In the RTL track only RTL edits count. In the joint track also
+  record the selected adder topology.
 - Don't remove reachable logic. Remove a mode only when it is provably
   unreachable, for example because a configuration input is tied in the
   SDC or a parameter fixes it, and let formal confirm that.
@@ -338,11 +341,17 @@ python3 scripts/cost_probe.py --top dut --gold original.sv --candidate revised.s
   cells. When component columns are available, the report reconciles cell
   leakage, internal and driven switching with design totals, keeping clock,
   input and undriven switching separate. Older tables supply area only.
+  Leakage runs reconcile just the leakage column. A missing internal model
+  disqualifies a total power estimate and leaves leakage eligible.
 * A nonzero exit means unscored. Inspect both proof verdicts, timing and
   design rule checks, cell pricing and VCD coverage before retrying in a
   new output directory. Workload scoring requires structured
   `report_power` with `dynamic_w` and `activity.vcd_coverage.rtl`.
-  Keep trials with unresolved proofs or missing data out of rankings.
+  Workloads also require cell tables with measured power components.
+  The default for both proofs is `-init unknown`. Select `--init zero` only
+  when the design contract justifies that initial state for both variants.
+  Check emitted constraints in both directories if strict replay rejects a
+  difference. Keep trials with unresolved proofs or missing data out of rankings.
   Check the winner with a reference tool before relying on small differences.
 
 ## Optional: cross-check the final

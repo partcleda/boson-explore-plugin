@@ -2,6 +2,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from argparse import Namespace
 from pathlib import Path
 
@@ -17,8 +18,9 @@ class CostReplayTest(unittest.TestCase):
         self.traces = {"idle": Path("idle.vcd"), "busy": Path("busy.vcd")}
         for stage in ("rtl", "mapped"):
             self.save(stage, "check_equivalence", verdict="EQUIVALENT")
+        (self.root / "timing.status").write_text("complete")
         self.save("timing", "check_timing", checked=True, clean=True)
-        self.save("qor", "report_qor", endpoints=1, has_timing_data=True,
+        self.save("qor", "report_qor", min_period_violations=None, mpw_violations=0, endpoints=1, has_timing_data=True,
                   constraint_read_warning=None, unresolved_clock_endpoints=0,
                   dropped_constraints={"total": 0}, drv={"max_fanout": 0},
                   setup={"status": "MET", "wns_ns": 0}, hold={"status": "MET", "wns_ns": 0.1},
@@ -46,7 +48,7 @@ class CostReplayTest(unittest.TestCase):
             dict(command=command, structured=True, messages=[], data=data)))
 
     def collect(self):
-        return probe.collect(self.root, self.traces, "tb/dut")
+        return probe.collect(self.root, self.traces, "tb/dut", "power")
 
     def test_workloads_and_unowned_cost_are_separate(self):
         data = self.collect()
@@ -55,11 +57,21 @@ class CostReplayTest(unittest.TestCase):
         self.assertIsNone(data["workloads"]["idle"]["by_origin"][0]["rtl_origin"])
         self.assertEqual(data["workloads"]["idle"]["unowned_switching"]["clock_w"], 1)
 
+    def test_degraded_timing_and_uninitialized_state(self):
+        (self.root / "timing.status").write_text("degraded")
+        with self.assertRaisesRegex(ValueError, "incomplete timing"):
+            self.collect()
+        flow = probe.flow(Namespace(top="dut", liberty=["a"], gold="g", sdc="s", timeout=5, init="unknown"),
+                          "r", "auto", [])
+        self.assertEqual(flow.count("check_equivalence -init unknown"), 2)
+        self.assertIn("report_timing_status -quiet", flow)
+
     def test_reject_invalid_reports(self):
         cases = [
             ("rtl", "verdict", "UNKNOWN"), ("mapped", "verdict", "DIFFERENT"),
             ("timing", "clean", False), ("qor", "hold.wns_ns", -0.01),
             ("qor", "drv.max_fanout", 1), ("qor", "unresolved_clock_endpoints", 1),
+            ("qor", "mpw_violations", 1), ("qor", "min_period_violations", 2),
             ("area", "total_area_um2", 3), ("power1", "activity.path", "idle.vcd"),
             ("power0", "activity.vcd_coverage.rtl.primary_inputs_matched", 0),
             ("power0", "activity.vcd_coverage.signals_resolved", 0),
@@ -90,6 +102,58 @@ class CostReplayTest(unittest.TestCase):
         (folder / "cells.csv").write_text("lib_cell_id,rtl_origin,area_um2\n0,,0\n")
         with self.assertRaisesRegex(ValueError, "positive area"):
             probe.cell_costs(folder, {"cell_count": 1, "total_area_um2": 1})
+
+    def test_leakage_survives_an_unmodeled_internal_component(self):
+        cells = self.root / "cells0/cells.csv"
+        cells.write_text(cells.read_text().replace("0,,2,1,1,2", "0,,2,1,,2"))
+        with self.assertRaisesRegex(ValueError, "missing internal_power_w"):
+            self.collect()
+        result = probe.collect(self.root, self.traces, "tb/dut", "leakage")
+        self.assertEqual(result["mean_leakage_w"], 1.5)
+        self.assertNotIn("mean_total_w", result)
+        cells.write_text("lib_cell_id,rtl_origin,area_um2,static_power_w\n0,,2,0\n")
+        with self.assertRaisesRegex(ValueError, "attributed"):
+            self.collect()
+
+    def test_inconsistent_dynamic_or_missing_match_counts(self):
+        path = self.root / "power0.json"
+        report = json.loads(path.read_text())
+        report["data"].update(dynamic_w=400, total_w=401)
+        path.write_text(json.dumps(report))
+        with self.assertRaisesRegex(ValueError, "dynamic"):
+            self.collect()
+        rtl = report["data"]["activity"]["vcd_coverage"]["rtl"]
+        rtl.update(registers=None, registers_matched=None)
+        path.write_text(json.dumps(report))
+        with self.assertRaisesRegex(ValueError, "VCD counts"):
+            self.collect()
+
+    def test_frozen_build_and_applied_constraints(self):
+        binary = self.root / "tool"
+        binary.write_text("original")
+        source = self.root / "qor.json"
+        args = Namespace(track="rtl", topology="auto", objective="area", workload=[],
+                         boson=str(binary), gold=source, candidate=source, sdc=source,
+                         liberty=[], out=self.root)
+
+        for side in ("baseline", "candidate"):
+            (self.root / side).mkdir()
+            (self.root / side / "constraints.sdc").write_text("create_clock -period 1 clk\n")
+        def mutate(*_):
+            binary.write_text("changed")
+            return {}
+        with patch.object(probe, "replay", side_effect=mutate):
+            with self.assertRaisesRegex(ValueError, "inputs changed"):
+                probe.compare(args)
+            (self.root / "baseline/constraints.sdc").write_text("set_max_delay 1\n")
+            with self.assertRaisesRegex(ValueError, "constraints differ"):
+                probe.compare(args)
+
+    def test_repeated_libraries_preserve_order(self):
+        args = probe.parse_args("--liberty a b --liberty c --top t --gold g --candidate r "
+                                "--sdc s --out o --objective area --track rtl".split())
+        self.assertEqual(args.liberty, [Path("a"), Path("b"), Path("c")])
+        self.assertEqual(args.init, "unknown")
 
     def test_rtl_track_and_power_requirements(self):
         with self.assertRaisesRegex(ValueError, "fixes adder_topology"):
