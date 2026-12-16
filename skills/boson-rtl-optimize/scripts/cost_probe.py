@@ -130,7 +130,13 @@ def group_cells(folder, fields):
             group["cells"] += 1
             for key in ("area_um2", *fields):
                 require(row[key], f"missing {key} in {folder}/cells.csv line {line}")
-                value = number(float(row[key]), key)
+                # Liberty internal energy is signed. Its cell contributions must
+                # still sum to the independently checked design component.
+                value = float(row[key])
+                if key == "internal_power_w":
+                    require(math.isfinite(value), f"non-finite {key}")
+                else:
+                    number(value, key)
                 require(key != "area_um2" or value > 0, "cell without positive area")
                 group[key] = group.get(key, 0.0) + value
     return list(groups.values())

@@ -47,6 +47,25 @@ class CostReplayTest(unittest.TestCase):
         (self.root / f"{name}.json").write_text(json.dumps(
             dict(command=command, structured=True, messages=[], data=data)))
 
+    def test_signed_internal_energy_is_preserved_and_reconciled(self):
+        folder = self.root / "cells0"
+        cells = folder / "cells.csv"
+        header = cells.read_text().splitlines()[0]
+        rows = "0,a,1,0.5,-0.25,1\n0,b,1,0.5,1.25,1\n"
+        cells.write_text(header + "\n" + rows)
+        area = dict(cell_count=2, total_area_um2=2)
+        power = dict(leakage_w=1, internal_w=1, switching_w=3, total_w=5)
+        result = probe.cell_costs(folder, area, power)
+        self.assertEqual(result["by_origin"][0]["internal_power_w"], -0.25)
+        for bad in ("nan", "-inf", "-0.5"):
+            cells.write_text(header + "\n" + rows.replace("-0.25", bad))
+            with self.assertRaises(ValueError):
+                probe.cell_costs(folder, area, power)
+        for bad in ("0,a,1,-0.5,-0.25,1", "0,a,1,0.5,-0.25,-1"):
+            cells.write_text(header + "\n" + bad + "\n")
+            with self.assertRaises(ValueError):
+                probe.group_cells(folder, ["static_power_w", "internal_power_w", "switching_power_w"])
+
     def collect(self):
         return probe.collect(self.root, self.traces, "tb/dut", "power")
 
