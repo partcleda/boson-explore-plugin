@@ -312,6 +312,34 @@ treat it as the signal to switch to one session.
   slack or an empty path sample into a passing score. Keep `report_qor`
   for design-wide WNS/TNS: traceback groups summarize the reported sample.
 
+## Find expensive logic before editing
+
+Use `compile -provenance`. If `help report_area` lists `-by`, start with
+`report_area -by rtl_line` and inspect large groups by instance or operator.
+Keep unknown groups in the total. Use the datapath block ID when available
+because separate blocks can have the same label.
+
+For power, run `report_power` on one workload, then
+`write_design_tables out/busy -tables {cells pins nets} -format parquet`.
+Use a fresh directory per workload. Inspect `schema.parquet` for the
+columns below before using this DuckDB query.
+
+```sql
+SELECT n.name, n.toggle_rate_per_ns, n.switching_power_w,
+       c.name AS driver, c.rtl_origin, c.rtl_instance
+FROM 'out/busy/nets.parquet' n
+LEFT JOIN 'out/busy/pins.parquet' p ON p.pin_id = n.driver_pin_id
+LEFT JOIN 'out/busy/cells.parquet' c ON c.cell_id = p.cell_id
+ORDER BY n.switching_power_w DESC NULLS LAST
+LIMIT 20
+```
+
+Look for logic that toggles while idle. Check the workload covers those
+signals. Net switching includes externally driven loads. Adding cell
+switching or the manifest residual to that sum counts power twice.
+Rank cells by `internal_power_w` or `static_power_w` to investigate
+internal power or leakage. Missing measurements are null.
+
 ## Replay area and workload power
 
 For a small trusted single-file design, run a final independent check in fresh
