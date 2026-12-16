@@ -12,6 +12,10 @@ description: Use when the RTL itself should change, with boson as the judge — 
 | meet one timing target with the fewest, smallest edits; every edit reviewed | [references/meet-timing.md](references/meet-timing.md) (`scripts/timing_probe.py`) |
 | a budgeted search for the best RTL against an objective (max Fmax, min area or min power, with caps), each candidate equivalence-checked | [references/evolve.md](references/evolve.md) |
 
+For a final logical synthesis comparison of area, workload power or leakage,
+use [the cost replay](references/evolve.md#replay-area-and-workload-power)
+on small single-file designs. Keep RTL-only and synthesis tuning results separate.
+
 Both read paths back to source with boson's native RTL traceback:
 [references/rtl-traceback.md](references/rtl-traceback.md). On large blocks
 (1M–5M cells), keep per-candidate artifacts compact and reload checkpoints on

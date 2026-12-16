@@ -7,7 +7,7 @@ something different is not a result.
 
 ## Set up before the first edit
 
-- **Objective**, pick one: max Fmax, min area, or min power. Optionally add
+- **Objective**, pick one: max Fmax, min area, min workload power, or min leakage. Optionally add
   caps on the others (e.g. maximise Fmax with area ≤ baseline + 15 %).
   - Fmax = 1 / (T − WNS), with T the clock period and WNS the worst setup
     slack after the frozen flow, both in ns.
@@ -16,8 +16,10 @@ something different is not a result.
 - **Budget**: a fixed number of scored evaluations, plus a wall-clock cap.
   Gate-only runs (no boson) are free.
 - **Freeze** the SDC, the clock, the Liberty set and the flow script.
-  Record their hashes. Only the design's own RTL files are editable.
-- **Pick the clock so the baseline clearly misses it** (tens of percent
+  Record their hashes. For cost objectives choose a baseline meeting
+  setup, hold and design rules. Freeze the workload and initial-state
+  assumption. Use separate budgets for RTL-only and joint tuning.
+- **For Fmax, pick a clock the baseline clearly misses** (tens of percent
   short). Repair stops once timing is met, so at a loose clock every good
   candidate saturates at 1/T and the loop ends up ranking noise.
 - Work on a git branch with a clean tree. Score the unmodified RTL first
@@ -77,7 +79,8 @@ something different is not a result.
 ## Anti-gaming
 
 - Don't touch the SDC, the clock, I/O delays, case analysis, or the flow
-  script. Only RTL edits count.
+  script. In the RTL track only RTL edits count. In the joint track also
+  record the selected adder topology.
 - Don't remove reachable logic. Remove a mode only when it is provably
   unreachable, for example because a configuration input is tied in the
   SDC or a parameter fixes it, and let formal confirm that.
@@ -92,7 +95,9 @@ something different is not a result.
 
 ## The loop
 
-1. **Read the critical path first.** Prefer Boson's native
+1. **Find the limiting logic.** For area, power or leakage, start with
+   [the cost breakdown](#find-expensive-logic-before-editing). Keep timing
+   as a constraint. For Fmax, read the critical path first. Prefer Boson's native
    `report_timing -format json -group_by_bus` and `report_bottleneck -by rtl_line`
    from the last candidate run, and `-format rtl` for a readable summary.
    Inspect `start_rtl`, `end_rtl`, `points[].rtl`, and per-path delay breakdowns
@@ -104,7 +109,7 @@ something different is not a result.
    evaluation, read the [native timing traceback guide](rtl-traceback.md)
    for availability checks, match kinds and missing-data handling.
 2. **One hypothesis per candidate.** Make one change (or one small
-   coherent set) that targets that path. Run the free gate if the change
+   coherent set) that targets that logic. Run the free gate if the change
    is not trivial.
 3. **Commit, gate, then score.** Every candidate is a commit, including
    failures and reverts. Never rewrite history.
@@ -308,6 +313,98 @@ treat it as the signal to switch to one session.
   `schema_version`, `timing_complete` and `warnings`; do not turn null
   slack or an empty path sample into a passing score. Keep `report_qor`
   for design-wide WNS/TNS: traceback groups summarize the reported sample.
+
+## Find expensive logic before editing
+
+Use `compile -provenance`. If `help report_area` lists `-by`, start with
+`report_area -by rtl_line` and inspect large groups by instance or operator.
+Keep unknown groups in the total. Use the datapath block ID when available
+because separate blocks can have the same label.
+
+For power, run `report_power` on one workload, then
+`write_design_tables out/busy -tables {cells pins nets} -format parquet`.
+Use a fresh directory per workload. Inspect `schema.parquet` for the
+columns below before using this DuckDB query.
+
+```sql
+SELECT n.name, n.toggle_rate_per_ns, n.switching_power_w,
+       c.name AS driver, c.rtl_origin, c.rtl_instance
+FROM 'out/busy/nets.parquet' n
+LEFT JOIN 'out/busy/pins.parquet' p ON p.pin_id = n.driver_pin_id
+LEFT JOIN 'out/busy/cells.parquet' c ON c.cell_id = p.cell_id
+ORDER BY n.switching_power_w DESC NULLS LAST
+LIMIT 20
+```
+
+Look for logic that toggles while idle. Check the workload covers those
+signals. Net switching includes externally driven loads. Adding cell
+switching or the manifest residual to that sum counts power twice.
+Rank cells by `internal_power_w` or `static_power_w` to investigate
+internal power or leakage. Missing measurements are null.
+
+## Replay area and workload power
+
+Use this probe on small, trusted, self-contained single-file designs.
+Run a baseline replay with the original RTL on both sides before starting
+a search. Check the installed build's capabilities on that replay.
+
+* Area needs structured timing, equivalence, QoR and area reports plus
+  priced cell tables. Run `--objective area` without `--workload` if
+  workload reports are unavailable.
+* Any `--workload` needs `report_power` with `activity.vcd_coverage.rtl`
+  and power attribution in the cell export. Leakage uses the measured
+  `static_power_w` column. Total power also requires `dynamic_w`,
+  `internal_power_w`, `switching_power_w` and the `unowned_switching`
+  manifest entry. Missing coverage or placeholder power columns leave
+  the run unscored.
+
+Run the probe from the project directory so relative SDC `source` paths
+resolve. Freeze the Liberty order, SDC, top, Boson build, testbench and
+workload list before search. The probe hashes the listed files. Freeze
+and hash sourced constraint files separately. Repeat the final comparison
+in fresh processes.
+Run separate experiments for each objective and track. The RTL track
+fixes medium effort and automatic adder topology.
+The joint track also allows one adder topology override, for example
+`--track joint --topology ripple`. Both compare to the same automatic baseline.
+
+```sh
+python3 scripts/cost_probe.py --top dut --gold original.sv --candidate revised.sv \
+  --liberty cells.lib --sdc fixed.sdc --track rtl --objective power --scope tb/dut \
+  --workload idle gold_idle.vcd revised_idle.vcd \
+  --workload busy gold_busy.vcd revised_busy.vcd --out replay-01 --summary
+```
+
+* `--summary` prints one JSON record and preserves the full `score.json`.
+  Compare `baseline` and `candidate` using the key named by `metric`.
+  Read individual workloads under `candidate.workloads`. When parsing
+  `as_json report_power` directly, select `data.total_w` on the
+  `report_power` envelope. A recursive search for `total_w` also finds
+  group subtotals. Keep every eligible result and select the best score
+  for the requested objective after the search.
+* `area` minimizes mapped cell area in µm². Workloads are optional.
+* `power` minimizes the equal-weight mean of total watts across workloads.
+  `leakage` scores the mean leakage watts separately on those workloads.
+  Check each workload for regressions. Positive `saving` is an improvement.
+* Supply RTL VCDs from each variant's own simulation. Verify equal work,
+  clock rate, analysis interval, reset and known values independently. Signal
+  matches establish name coverage only. Use a DUT scope containing only
+  resolvable signals. The probe rejects mapped integrated clock gates for
+  power until the gated activity has an independent check.
+* Inspect `score.json`, raw reports and logs. A null origin groups unattributed
+  cells. When component columns are available, the report reconciles cell
+  leakage, internal and driven switching with design totals, keeping clock,
+  input and undriven switching separate. Older tables supply area only.
+  Leakage runs reconcile just the leakage column. A missing internal model
+  disqualifies a total power estimate and leaves leakage eligible.
+* A nonzero exit means unscored. Inspect both proof verdicts, timing and
+  design rule checks, cell pricing and VCD coverage before retrying in a
+  new output directory.
+  The default for both proofs is `-init unknown`. Select `--init zero` only
+  when the design contract justifies that initial state for both variants.
+  Check emitted constraints in both directories if strict replay rejects a
+  difference. Keep trials with unresolved proofs or missing data out of rankings.
+  Check the winner with a reference tool before relying on small differences.
 
 ## Optional: cross-check the final
 
