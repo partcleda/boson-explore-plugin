@@ -41,9 +41,9 @@ def word(value):
     return "{" + text + "}"
 
 
-def flow(args, rtl, topology, traces, folder):
+def flow(args, rtl, topology, traces):
     def output(name):
-        return word(folder / name)
+        return f"[file join [file dirname [info script]] {name}]"
 
     top = word(args.top)
     libraries = " ".join(word(lib) for lib in args.liberty)
@@ -215,7 +215,7 @@ def replay(args, label, rtl, topology, traces):
     folder = args.out.resolve() / label
     folder.mkdir()
     script = folder / "flow.tcl"
-    script.write_text(flow(args, rtl, topology, traces.values(), folder))
+    script.write_text(flow(args, rtl, topology, traces.values()))
     with (folder / "run.log").open("w") as log:
         # SDC source commands resolve relative to the invoking project directory.
         subprocess.run([args.boson, "--strict", script], stdout=log,

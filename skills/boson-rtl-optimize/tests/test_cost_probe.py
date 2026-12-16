@@ -96,7 +96,7 @@ class CostReplayTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete timing"):
             self.collect()
         flow = probe.flow(Namespace(top="dut", liberty=["a"], gold="g", sdc="s", timeout=5, init="unknown"),
-                          "r", "auto", [], self.root)
+                          "r", "auto", [])
         self.assertEqual(flow.count("check_equivalence -init unknown"), 2)
         self.assertIn("report_timing_status -quiet", flow)
 
@@ -173,7 +173,7 @@ class CostReplayTest(unittest.TestCase):
         (project / "constraints/io.sdc").write_text("set_load 2 [all_outputs]\n")
         args = Namespace(top="dut", scope="dut", liberty=["a"], gold="g", sdc=sdc,
                          timeout=5, init="unknown", objective="power", boson="tool",
-                         out=Path("replay results"))
+                         out=Path(r"replay {1} \results"))
         args_path = project / args.out
         args_path.mkdir()
         original = Path.cwd()
@@ -188,7 +188,7 @@ class CostReplayTest(unittest.TestCase):
             self.assertEqual(Path(command[-1]), folder / "flow.tcl")
             text = Path(command[-1]).read_text()
             for item in ("rtl.json", "constraints.sdc", "qor.json", "power0.json", "cells1"):
-                self.assertIn(probe.word(folder / item), text)
+                self.assertIn(f"[file join [file dirname [info script]] {item}]", text)
 
         with patch.object(probe.subprocess, "run", side_effect=check_paths), \
                 patch.object(probe, "collect", return_value={}):
