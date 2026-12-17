@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -17,6 +18,10 @@ MAX_MESSAGE_BYTES = 1024 * 1024
 
 class BosonSessionError(RuntimeError):
     """Raised when the boson control socket or daemon lifecycle fails."""
+
+
+class _SocketError(BosonSessionError):
+    """Transport failures can be transient while the daemon starts or exits."""
 
 
 class BosonCommandError(BosonSessionError):
@@ -56,7 +61,7 @@ class BosonSession:
             self._tempdir = tempfile.TemporaryDirectory(prefix="boson-session-")
             self.control_dir = Path(self._tempdir.name) / "control"
         else:
-            self.control_dir = Path(control_dir)
+            self.control_dir = Path(control_dir).absolute()
         self.libs = [str(p) for p in libs]
         self.extra_args = list(extra_args)
         self.startup_timeout = startup_timeout
@@ -73,6 +78,8 @@ class BosonSession:
         return self.control_dir / "control.sock"
 
     def __enter__(self) -> BosonSession:
+        if self._proc is not None:
+            raise BosonSessionError("this session is already open")
         try:
             if not self.attach:
                 self._spawn()
@@ -109,17 +116,32 @@ class BosonSession:
             stderr=subprocess.STDOUT,
         )
 
+    def _check_peer(self, sock: socket.socket) -> None:
+        if self.attach:
+            return
+        if self._proc is None or self._proc.poll() is not None:
+            raise BosonSessionError("no live managed boson process")
+        # Check each connection, including stop. A reclaimed path can have a new owner.
+        if not hasattr(socket, "SO_PEERCRED"):
+            raise BosonSessionError("managed sessions require Unix peer credentials on Linux")
+        peer = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        if struct.unpack("3i", peer)[0] != self._proc.pid:
+            raise BosonSessionError(f"{self.socket_path} belongs to a different process")
+
     def send(self, payload: dict[str, Any], *, io_timeout: float = 3.0) -> dict[str, Any]:
         raw = json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n"
         if len(raw) > MAX_MESSAGE_BYTES:
             raise BosonSessionError("steering request exceeds 1 MiB protocol limit")
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            deadline = time.monotonic() + io_timeout
             sock.settimeout(io_timeout)
             try:
                 sock.connect(str(self.socket_path))
+                self._check_peer(sock)
                 sock.sendall(raw)
                 buf = bytearray()
                 while not buf.endswith(b"\n"):
+                    sock.settimeout(_remaining(deadline))
                     chunk = sock.recv(65536)
                     if not chunk:
                         break
@@ -127,10 +149,15 @@ class BosonSession:
                     if len(buf) > MAX_MESSAGE_BYTES:
                         raise BosonSessionError("steering response exceeds 1 MiB protocol limit")
             except OSError as exc:
-                raise BosonSessionError(f"control socket error at {self.socket_path}: {exc}") from exc
+                raise _SocketError(f"control socket error at {self.socket_path}: {exc}") from exc
         if not buf.endswith(b"\n"):
             raise BosonSessionError("truncated steering response from boson session")
-        reply = json.loads(buf.decode("utf-8"))
+        try:
+            reply = json.loads(buf)
+        except (ValueError, UnicodeError) as exc:
+            raise BosonSessionError("invalid JSON from boson session") from exc
+        if not isinstance(reply, dict) or (reply.get("ok") and not isinstance(reply.get("data"), dict)):
+            raise BosonSessionError("invalid steering response")
         if not reply.get("ok"):
             raise BosonSessionError(str(reply.get("error") or "invalid steering response"))
         return reply["data"]
@@ -139,8 +166,11 @@ class BosonSession:
         deadline = time.monotonic() + timeout
         while True:
             try:
-                return self.send({"action": "hello", "protocol": 2})
-            except BosonSessionError:
+                hello = self.send({"action": "hello", "protocol": 2}, io_timeout=_remaining(deadline))
+                if hello.get("protocol") != 2:
+                    raise BosonSessionError("boson control protocol v2 required")
+                return hello
+            except _SocketError:
                 if self._proc is not None and self._proc.poll() is not None:
                     raise BosonSessionError(
                         f"boson exited with code {self._proc.returncode} before accepting steering"
@@ -149,57 +179,67 @@ class BosonSession:
                     raise BosonSessionError(
                         f"timed out after {timeout:.1f}s waiting for boson at {self.control_dir}"
                     ) from None
-                time.sleep(0.05)
+                time.sleep(min(0.05, _remaining(deadline)))
 
-    def _wait_result(self, req_id: int, timeout: float | None) -> dict[str, Any]:
-        limit = self.command_timeout if timeout is None else timeout
-        deadline = time.monotonic() + limit
+    def _wait_result(self, req_id: int, deadline: float) -> dict[str, Any]:
         while True:
-            record = self._fetch_result(req_id)
+            record = self._fetch_result(req_id, deadline)
+            _remaining(deadline)
             if record is not None and record.get("state") in TERMINAL_STATES:
-                return self._resolve_saved_record(record)
+                return self._complete_record(req_id, record)
             if self._proc is not None and self._proc.poll() is not None:
-                saved = self._load_saved_result(req_id)
+                saved = self._saved_result(req_id)
                 if saved is not None and saved.get("state") in TERMINAL_STATES:
-                    return saved
+                    return self._complete_record(req_id, saved)
                 raise BosonSessionError(
                     f"boson exited with code {self._proc.returncode} while running request {req_id}"
                 )
-            if time.monotonic() >= deadline:
-                raise BosonSessionError(
-                    f"request {req_id} did not finish within {limit:.1f}s (still running)"
-                )
-            time.sleep(0.05)
+            time.sleep(min(0.05, _remaining(deadline)))
 
-    def _fetch_result(self, req_id: int) -> dict[str, Any] | None:
+    def _fetch_result(self, req_id: int, deadline: float) -> dict[str, Any] | None:
         try:
-            return self.send({"action": "result", "id": req_id})
-        except BosonSessionError:
-            return self._load_saved_result(req_id)
-
-    def _load_saved_result(self, req_id: int) -> dict[str, Any] | None:
-        path = self.control_dir / "results" / f"{req_id}.json"
-        if not path.is_file():
-            return None
-        return json.loads(path.read_text(encoding="utf-8"))
-
-    def _resolve_saved_record(self, record: dict[str, Any]) -> dict[str, Any]:
-        if not (
-            record.get("result_truncated")
-            or record.get("stdout_truncated")
-            or record.get("stderr_truncated")
-        ):
-            return record
-        info = record.get("result_file")
-        if isinstance(info, dict) and isinstance(info.get("path"), str):
-            path = Path(info["path"])
-            if path.is_file():
-                return json.loads(path.read_text(encoding="utf-8"))
-        req_id = record.get("id")
-        if isinstance(req_id, int):
-            saved = self._load_saved_result(req_id)
+            record = self.send({"action": "result", "id": req_id}, io_timeout=_remaining(deadline))
+        except BosonSessionError as exc:
+            saved = self._saved_result(req_id)
             if saved is not None:
                 return saved
+            if isinstance(exc, _SocketError):
+                return None
+            raise
+        if record.get("id") != req_id:
+            raise BosonSessionError(f"unexpected record for request {req_id}")
+        return record
+
+    def _saved_result(self, req_id: int) -> dict[str, Any] | None:
+        saved = _read_record(self.control_dir / "results" / f"{req_id}.json")
+        if saved.get("id") == req_id and saved.get("state") in TERMINAL_STATES:
+            return saved
+        # On shutdown the daemon marks pending work in status without writing a result.
+        status = _read_record(self.control_dir / "status.json")
+        control = status.get("control") or {}
+        record = control.get("requests", {}).get(str(req_id), {})
+        if record.get("id") == req_id and record.get("state") in {"cancelled", "interrupted", "failed"}:
+            return record
+        return None
+
+    def _complete_record(self, req_id: int, record: dict[str, Any]) -> dict[str, Any]:
+        if not _truncated(record):
+            return record
+        saved = self._saved_result(req_id)
+        if saved is None or saved.get("state") != record.get("state") or _truncated(saved):
+            raise BosonSessionError(f"full result unavailable for request {req_id}")
+        return saved
+
+    def _submit_and_wait(self, payload: dict[str, Any], timeout: float | None) -> dict[str, Any]:
+        limit = self.command_timeout if timeout is None else timeout
+        deadline = time.monotonic() + limit
+        accepted = self.send(payload, io_timeout=_remaining(deadline))
+        req_id = accepted.get("id")
+        if not isinstance(req_id, int):
+            raise BosonSessionError("steering receipt has no request ID")
+        record = self._wait_result(req_id, deadline)
+        if record.get("state") != "succeeded":
+            raise BosonCommandError(record)
         return record
 
     def status(self) -> dict[str, Any]:
@@ -212,17 +252,10 @@ class BosonSession:
         fmt: str = "json",
         timeout: float | None = None,
     ) -> Any:
-        accepted = self.send(
-            {
-                "action": "call",
-                "command": command,
-                "args": [str(a) for a in args],
-                "format": fmt,
-            }
+        record = self._submit_and_wait(
+            {"action": "call", "command": command, "args": [str(a) for a in args], "format": fmt},
+            timeout,
         )
-        record = self._wait_result(int(accepted["id"]), timeout)
-        if record.get("state") != "succeeded":
-            raise BosonCommandError(record)
         if fmt == "json":
             if record.get("envelope") is not None:
                 return record["envelope"]
@@ -232,46 +265,70 @@ class BosonSession:
         return record.get("result", "")
 
     def exec(self, tcl: str, *, timeout: float | None = None) -> dict[str, Any]:
-        accepted = self.send({"action": "inject", "script": tcl})
-        record = self._wait_result(int(accepted["id"]), timeout)
-        if record.get("state") != "succeeded":
-            raise BosonCommandError(record)
-        return record
+        return self._submit_and_wait({"action": "inject", "script": tcl}, timeout)
 
     def exec_file(
         self, path: str | os.PathLike[str], *, timeout: float | None = None
     ) -> dict[str, Any]:
         return self.exec(Path(path).read_text(encoding="utf-8"), timeout=timeout)
 
-    def stop(self, *, timeout: float | None = None) -> None:
-        wait_s = self.stop_timeout if timeout is None else timeout
+    def _request_stop(self) -> None:
         try:
             self.send({"action": "stop"})
         except BosonSessionError as exc:
-            if "unknown variant" in str(exc):
-                try:
-                    self.send({"action": "inject", "script": "exit"})
-                except BosonSessionError:
-                    pass
-        if self._proc is not None and self._proc.poll() is None:
+            if "unknown variant" not in str(exc):
+                raise
+            self.send({"action": "inject", "script": "exit"})
+
+    def stop(self, *, timeout: float | None = None) -> None:
+        if self.attach:
+            self._request_stop()
+            return
+        proc = self._proc
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            self._request_stop()
+        except BosonSessionError:
+            # No verified socket, e.g. startup failed. Only signal our own child.
+            proc.terminate()
+        try:
+            proc.wait(timeout=self.stop_timeout if timeout is None else timeout)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
             try:
-                self._proc.wait(timeout=wait_s)
+                proc.wait(timeout=5.0)
             except subprocess.TimeoutExpired:
-                self._proc.terminate()
-                try:
-                    self._proc.wait(timeout=5.0)
-                except subprocess.TimeoutExpired:
-                    self._proc.kill()
-                    self._proc.wait(timeout=5.0)
+                proc.kill()
+                proc.wait(timeout=5.0)
 
     def close(self) -> None:
         try:
             if not self.attach and self._proc is not None:
                 self.stop()
         finally:
+            self._proc = None
             if self._log_handle is not None:
                 self._log_handle.close()
                 self._log_handle = None
             if self._tempdir is not None:
                 self._tempdir.cleanup()
                 self._tempdir = None
+
+def _remaining(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise BosonSessionError("timed out waiting for boson")
+    return min(3.0, remaining)
+
+
+def _read_record(path: Path) -> dict[str, Any]:
+    try:
+        record = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def _truncated(record: dict[str, Any]) -> bool:
+    return any(record.get(key) for key in ("result_truncated", "stdout_truncated", "stderr_truncated"))

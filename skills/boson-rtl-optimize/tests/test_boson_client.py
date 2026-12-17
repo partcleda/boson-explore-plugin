@@ -4,7 +4,9 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parents[1] / "scripts"
@@ -211,57 +213,23 @@ class BosonClientTests(unittest.TestCase):
             fake_bin = Path(tmp) / "fake_boson.py"
             fake_bin.write_text(
                 f"""#!{sys.executable}
-import json, os, socket, sys
+import sys
 from pathlib import Path
-
-args = sys.argv[1:]
-ctrl = Path(args[args.index("--control") + 1])
-ctrl.mkdir(parents=True, exist_ok=True)
-sock_path = ctrl / "control.sock"
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.bind(str(sock_path))
-s.listen(8)
-records = {{}}
-next_id = 0
-running = True
-while running:
-    conn, _ = s.accept()
-    with conn:
-        buf = b""
-        while not buf.endswith(b"\\n"):
-            c = conn.recv(65536)
-            if not c:
-                break
-            buf += c
-        req = json.loads(buf.decode("utf-8"))
-        act = req["action"]
-        if act == "hello":
-            reply = {{"ok": True, "data": {{"protocol": 2}}}}
-        elif act == "call":
-            next_id += 1
-            records[next_id] = {{
-                "id": next_id,
-                "state": "succeeded",
-                "envelope": {{"command": req["command"], "args": req.get("args", [])}},
-            }}
-            reply = {{"ok": True, "data": {{"id": next_id, "state": "queued"}}}}
-        elif act == "result":
-            reply = {{"ok": True, "data": records[req["id"]]}}
-        elif act == "stop":
-            running = False
-            reply = {{"ok": True, "data": {{"stop_requested": True, "pid": os.getpid()}}}}
-        else:
-            reply = {{"ok": False, "error": "unsupported"}}
-        conn.sendall((json.dumps(reply) + "\\n").encode("utf-8"))
-s.close()
-sock_path.unlink(missing_ok=True)
+sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
+from test_boson_client import _MockControlServer
+import json
+ctrl = Path(sys.argv[sys.argv.index("--control") + 1])
+server = _MockControlServer(ctrl)
+server.stopped.wait()
+server.close()
+(ctrl / "requests.json").write_text(json.dumps(server.requests))
 """,
                 encoding="utf-8",
             )
             fake_bin.chmod(0o755)
             log_path = Path(tmp) / "session.log"
 
-            with self.assertRaises(RuntimeError):
+            with self.assertRaisesRegex(RuntimeError, "abort loop"):
                 with boson_client.BosonSession(
                     boson_bin=str(fake_bin),
                     control_dir=ctrl,
@@ -276,6 +244,108 @@ sock_path.unlink(missing_ok=True)
             self.assertIsNotNone(proc)
             self.assertEqual(proc.poll(), 0, "daemon must be cleanly stopped on exception")
             self.assertFalse((ctrl / "control.sock").exists())
+
+            requests = json.loads((ctrl / "requests.json").read_text())
+            load = next(r for r in requests if r["action"] == "call")
+            self.assertEqual((load["command"], load["args"]), ("read_liberty", ["libA.lib", "libB.lib"]))
+            replacement = _MockControlServer(ctrl)
+            try:
+                b.close()
+                self.assertFalse(replacement.stopped.is_set())
+            finally:
+                replacement.close()
+
+    def test_launch_cannot_take_over_another_daemon(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = Path(tmp) / "ctrl"
+            server = _MockControlServer(ctrl)
+            try:
+                client = boson_client.BosonSession(
+                    boson_bin="/bin/false", control_dir=ctrl, libs=["other.lib"], startup_timeout=0.2
+                )
+                with self.assertRaises(boson_client.BosonSessionError):
+                    with client:
+                        pass
+                self.assertEqual(server.requests, [])
+            finally:
+                server.close()
+
+    def test_missing_or_incomplete_spill_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = Path(tmp)
+            client = boson_client.BosonSession(control_dir=ctrl, attach=True)
+            preview = {"id": 1, "state": "succeeded", "result": "partial", "result_truncated": True}
+            (ctrl / "results").mkdir()
+            for saved in (None, preview, dict(preview, id=2, result_truncated=False)):
+                if saved:
+                    (ctrl / "results" / "1.json").write_text(json.dumps(saved))
+                with patch.object(client, "send", side_effect=[{"id": 1}, preview]):
+                    with self.assertRaisesRegex(boson_client.BosonSessionError, "request 1"):
+                        client.call("big_report", fmt="text")
+
+    def test_closed_daemon_reports_cancellation_and_failed_stop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = Path(tmp)
+            client = boson_client.BosonSession(control_dir=ctrl, attach=True)
+            record = {"id": 1, "state": "cancelled"}
+            (ctrl / "status.json").write_text(json.dumps({"control": {"requests": {"1": record}}}))
+            self.assertEqual(client._wait_result(1, time.monotonic() + 0.1), record)
+            with self.assertRaises(boson_client.BosonSessionError):
+                client.stop()
+
+    def test_rejected_result_is_not_a_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = boson_client.BosonSession(control_dir=tmp, attach=True)
+            with patch.object(client, "send", side_effect=boson_client.BosonSessionError("unknown id")):
+                with self.assertRaisesRegex(boson_client.BosonSessionError, "unknown id"):
+                    client._wait_result(1, time.monotonic() + 0.1)
+
+    def test_relative_control_dir_survives_chdir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            original = Path.cwd()
+            try:
+                os.chdir(tmp)
+                client = boson_client.BosonSession(control_dir="ctrl", attach=True)
+                os.chdir(original)
+                self.assertEqual(client.control_dir, Path(tmp) / "ctrl")
+            finally:
+                os.chdir(original)
+
+    def test_deadline_includes_submission_and_poll(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = boson_client.BosonSession(control_dir=tmp, attach=True)
+
+            def delayed(payload, **kwargs):
+                time.sleep(0.03)
+                return {"id": 1, "state": "succeeded", "result": "late"}
+
+            with patch.object(client, "send", side_effect=delayed):
+                with self.assertRaisesRegex(boson_client.BosonSessionError, "timed out"):
+                    client.exec("expr 1", timeout=0.01)
+
+    def test_incompatible_daemon_and_wrong_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = boson_client.BosonSession(control_dir=tmp, attach=True)
+            with patch.object(client, "send", return_value={"protocol": 1}):
+                with self.assertRaisesRegex(boson_client.BosonSessionError, "protocol"):
+                    with client:
+                        pass
+            with patch.object(client, "send", return_value={"id": 2, "state": "succeeded"}):
+                with self.assertRaisesRegex(boson_client.BosonSessionError, "request 1"):
+                    client._wait_result(1, time.monotonic() + 1)
+
+    def test_invalid_response_and_explicit_refusal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = Path(tmp) / "ctrl"
+            server = _MockControlServer(ctrl)
+            try:
+                client = boson_client.BosonSession(control_dir=ctrl, attach=True)
+                for reply in ({"ok": True}, {"ok": False, "error": "refused"}):
+                    with patch.object(server, "_handle", return_value=reply):
+                        with self.assertRaises(boson_client.BosonSessionError):
+                            client.stop()
+            finally:
+                server.close()
 
     def test_legacy_stop_falls_back_to_inject_exit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

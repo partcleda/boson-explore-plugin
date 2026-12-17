@@ -104,16 +104,19 @@ report_provenance [get_timing_paths -max_paths 5] > deep/best/prov_top5.rpt
 
 Python-driven optimization loops and agents can speak directly to boson's
 `control.sock` JSON protocol v2 over a local Unix socket with zero external
-dependencies using `scripts/boson_client.py`:
+dependencies using `scripts/boson_client.py`. From the repository root, run
+`export PYTHONPATH="$PWD/skills/boson-rtl-optimize/scripts:$PYTHONPATH"`.
+Managed sessions verify the daemon PID with Linux Unix socket credentials.
 
 ```python
 from pathlib import Path
 from boson_client import BosonSession
 
 libs = sorted(Path("/path/to/libs").glob("*.lib.gz"))
-with BosonSession(boson_bin="boson", control_dir="./loop", libs=libs) as b:
+with BosonSession(boson_bin="boson", control_dir="./loop", libs=libs, extra_args=["--strict"]) as b:
     b.exec_file("setup.tcl")
     b.exec("reset_design; compile rtl/v1.sv -top top -sdc top.sdc -provenance")
+    b.exec('update_timing; if {[report_timing_status -quiet] ne "complete"} { error "Timing did not complete" }')
     wns = b.call("report_wns")
     qor = b.call("report_qor", "-summary")
     print(wns, qor)
