@@ -124,11 +124,13 @@ with BosonSession(boson_bin="boson", control_dir="./loop", libs=libs, extra_args
 
 - Automatically launches `boson --control <dir> --keep-alive`, waits for
   `hello`, loads `libs` once, and cleanly stops the daemon on exit (even on
-  exception).
+  exception). Place `log_file` outside the control directory.
 - `b.call(cmd, *args)` passes arguments as-is (no Tcl quoting) and returns the
   parsed `as_json` envelope; pass `fmt="text"` for plain Tcl text.
 - `b.exec(tcl)` / `b.exec_file(path)` execute arbitrary Tcl and automatically
   resolve spilled `results/<id>.json` records when output exceeds the socket
   clip limit.
+- `exec_file` uses Tcl `source` with an absolute path so sibling imports using
+  `[info script]` work. The daemon must have access to the file.
 - Pass `attach=True` to connect to an already-running `boson --control <dir>`
   without spawning or stopping it.

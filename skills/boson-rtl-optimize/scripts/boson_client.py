@@ -71,7 +71,9 @@ class BosonSession:
         self.startup_timeout = startup_timeout
         self.command_timeout = command_timeout
         self.stop_timeout = stop_timeout
-        self.log_file = Path(log_file) if log_file is not None else None
+        self.log_file = Path(log_file).absolute() if log_file is not None else None
+        if self.log_file and self.log_file.resolve().is_relative_to(self.control_dir.resolve()):
+            raise ValueError("log_file must be outside control_dir")
         self.attach = attach
         self._proc: subprocess.Popen[bytes] | None = None
         self._log_handle: Any = None
@@ -284,7 +286,11 @@ class BosonSession:
     def exec_file(
         self, path: str | os.PathLike[str], *, timeout: float | None = None
     ) -> dict[str, Any]:
-        return self.exec(Path(path).read_text(encoding="utf-8"), timeout=timeout)
+        # Tcl source sets [info script] for scripts that load sibling files.
+        return self._submit_and_wait(
+            {"action": "call", "command": "source", "args": [str(Path(path).absolute())], "format": "text"},
+            timeout,
+        )
 
     def _request_stop(self) -> None:
         try:

@@ -171,7 +171,7 @@ class BosonClientTests(unittest.TestCase):
             ctrl = Path(tmp) / "ctrl"
             server = _MockControlServer(ctrl)
             try:
-                script_file = Path(tmp) / "step.tcl"
+                script_file = Path(tmp) / "step [1] $foo.tcl"
                 script_file.write_text("set x 42\n", encoding="utf-8")
 
                 with boson_client.BosonSession(control_dir=ctrl, attach=True) as b:
@@ -194,7 +194,8 @@ class BosonClientTests(unittest.TestCase):
                     self.assertEqual(res["stdout"], "ran: puts hi\n")
 
                     fres = b.exec_file(script_file)
-                    self.assertEqual(fres["stdout"], "ran: set x 42\n")
+                    self.assertEqual(fres["result"], f"source {script_file}")
+                    self.assertEqual(server.requests[-2]["args"], [str(script_file)])
 
                     with self.assertRaises(boson_client.BosonCommandError) as ctx:
                         b.call("fail_cmd")
@@ -375,6 +376,14 @@ server.close()
             with patch.object(client, "send", side_effect=[{"id": 1}, malformed]):
                 with self.assertRaisesRegex(boson_client.BosonSessionError, "invalid JSON"):
                     client.call("report_qor")
+
+    def test_log_path_must_be_outside_control_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = Path(tmp) / "loop"
+            for log in (ctrl, ctrl / "daemon.log", ctrl / "logs" / "daemon.log"):
+                with self.assertRaisesRegex(ValueError, "outside"):
+                    boson_client.BosonSession(control_dir=ctrl, log_file=log)
+                self.assertFalse(ctrl.exists())
 
     def test_legacy_stop_falls_back_to_inject_exit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
