@@ -99,3 +99,38 @@ report_provenance [get_timing_paths -max_paths 5] > deep/best/prov_top5.rpt
 - Compare the deep exports with the same script (`diff_tables.py deep/base
   deep/cand`) to see per-`rtl_origin` and per-`rtl_instance` area, buffer/cell
   count, and slack shifts side by side.
+
+## Driving a warm session from Python (`boson_client.py`)
+
+Python-driven optimization loops and agents can speak directly to boson's
+`control.sock` JSON protocol v2 over a local Unix socket with zero external
+dependencies using `scripts/boson_client.py`. From the repository root, run
+`export PYTHONPATH="$PWD/skills/boson-rtl-optimize/scripts:$PYTHONPATH"`.
+Managed sessions verify the daemon PID with Linux Unix socket credentials.
+
+```python
+from pathlib import Path
+from boson_client import BosonSession
+
+libs = sorted(Path("/path/to/libs").glob("*.lib.gz"))
+with BosonSession(boson_bin="boson", control_dir="./loop", libs=libs, extra_args=["--strict"]) as b:
+    b.exec_file("setup.tcl")
+    b.exec("reset_design; compile rtl/v1.sv -top top -sdc top.sdc -provenance")
+    b.exec('update_timing; if {[report_timing_status -quiet] ne "complete"} { error "Timing did not complete" }')
+    wns = b.call("report_wns")
+    qor = b.call("report_qor", "-summary")
+    print(wns, qor)
+```
+
+- Automatically launches `boson --control <dir> --keep-alive`, waits for
+  `hello`, loads `libs` once, and cleanly stops the daemon on exit (even on
+  exception). Place `log_file` outside the control directory.
+- `b.call(cmd, *args)` passes arguments as-is (no Tcl quoting) and returns the
+  parsed `as_json` envelope; pass `fmt="text"` for plain Tcl text.
+- `b.exec(tcl)` / `b.exec_file(path)` execute arbitrary Tcl and automatically
+  resolve spilled `results/<id>.json` records when output exceeds the socket
+  clip limit.
+- `exec_file` uses Tcl `source -encoding utf-8` with an absolute path so sibling imports using
+  `[info script]` work. The daemon must have access to the file.
+- Pass `attach=True` to connect to an already-running `boson --control <dir>`
+  without spawning or stopping it.

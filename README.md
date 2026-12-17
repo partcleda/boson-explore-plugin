@@ -94,6 +94,12 @@ self-contained.)
     and the other tools run on just that, then integrate the winner into the
     block and continue at block scale. Says how to cut the piece so its
     score means something, and that only the block-scale score counts.
+  - *Session + Parquet loop & Python client*
+    (`references/session-parquet-loop.md`, `scripts/diff_tables.py`,
+    `scripts/boson_client.py`) — Two-tier bounded Parquet exports +
+    `save_session` checkpoints for large blocks, a zero-dep diff script, and a
+    thin stdlib `BosonSession` context manager speaking `control.sock`
+    protocol v2 directly over `AF_UNIX`.
 - **`skills/boson-diagnose`** — why a boson result is bad, and the evidence
   for partcl. Every method starts by instrumenting the user's own compile:
   `-provenance` (each cell traced to its RTL line, datapath block and the
