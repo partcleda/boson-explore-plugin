@@ -24,6 +24,10 @@ class _SocketError(BosonSessionError):
     """Transport failures can be transient while the daemon starts or exits."""
 
 
+class _OwnerError(BosonSessionError):
+    """The connected daemon is not the child we launched."""
+
+
 class BosonCommandError(BosonSessionError):
     """Raised when a steered boson command ends in a non-succeeded state."""
 
@@ -120,13 +124,13 @@ class BosonSession:
         if self.attach:
             return
         if self._proc is None or self._proc.poll() is not None:
-            raise BosonSessionError("no live managed boson process")
+            raise _OwnerError("no live managed boson process")
         # Check each connection, including stop. A reclaimed path can have a new owner.
         if not hasattr(socket, "SO_PEERCRED"):
             raise BosonSessionError("managed sessions require Unix peer credentials on Linux")
         peer = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
         if struct.unpack("3i", peer)[0] != self._proc.pid:
-            raise BosonSessionError(f"{self.socket_path} belongs to a different process")
+            raise _OwnerError(f"{self.socket_path} belongs to a different process")
 
     def send(self, payload: dict[str, Any], *, io_timeout: float = 3.0) -> dict[str, Any]:
         raw = json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n"
@@ -199,6 +203,8 @@ class BosonSession:
     def _fetch_result(self, req_id: int, deadline: float) -> dict[str, Any] | None:
         try:
             record = self.send({"action": "result", "id": req_id}, io_timeout=_remaining(deadline))
+        except _OwnerError:
+            raise
         except BosonSessionError as exc:
             saved = self._saved_result(req_id)
             if saved is not None:
@@ -212,12 +218,17 @@ class BosonSession:
 
     def _saved_result(self, req_id: int) -> dict[str, Any] | None:
         saved = _read_record(self.control_dir / "results" / f"{req_id}.json")
+        status = _read_record(self.control_dir / "status.json")
+        if self._proc is not None and status.get("pid") != self._proc.pid:
+            raise _OwnerError(f"cannot verify saved data for request {req_id}")
         if saved.get("id") == req_id and saved.get("state") in TERMINAL_STATES:
             return saved
-        # On shutdown the daemon marks pending work in status without writing a result.
-        status = _read_record(self.control_dir / "status.json")
-        control = status.get("control") or {}
-        record = control.get("requests", {}).get(str(req_id), {})
+        # Pending requests can be cancelled on shutdown without a result file.
+        record = status
+        for key in ("control", "requests", str(req_id)):
+            record = record.get(key)
+            if not isinstance(record, dict):
+                return None
         if record.get("id") == req_id and record.get("state") in {"cancelled", "interrupted", "failed"}:
             return record
         return None
@@ -261,7 +272,10 @@ class BosonSession:
                 return record["envelope"]
             text = record.get("result")
             if isinstance(text, str) and text:
-                return json.loads(text)
+                try:
+                    return json.loads(text)
+                except ValueError as exc:
+                    raise BosonSessionError(f"invalid JSON result for {command}") from exc
         return record.get("result", "")
 
     def exec(self, tcl: str, *, timeout: float | None = None) -> dict[str, Any]:

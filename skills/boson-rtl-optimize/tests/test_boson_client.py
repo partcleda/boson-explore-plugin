@@ -347,6 +347,35 @@ server.close()
             finally:
                 server.close()
 
+    def test_unrelated_saved_result_cannot_override_peer_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = Path(tmp)
+            server = _MockControlServer(ctrl)
+            try:
+                record = {"id": 1, "state": "succeeded", "result": "foreign"}
+                (ctrl / "results" / "1.json").write_text(json.dumps(record))
+                client = boson_client.BosonSession(control_dir=ctrl)
+                with patch.object(client, "_proc") as proc:
+                    proc.pid = os.getpid() + 1
+                    proc.poll.return_value = None
+                    with self.assertRaisesRegex(boson_client.BosonSessionError, "different process"):
+                        client._wait_result(1, time.monotonic() + 1)
+                    with self.assertRaisesRegex(boson_client.BosonSessionError, "cannot verify"):
+                        client._saved_result(1)
+            finally:
+                server.close()
+
+    def test_invalid_saved_status_and_json_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = Path(tmp)
+            client = boson_client.BosonSession(control_dir=ctrl, attach=True)
+            (ctrl / "status.json").write_text('{"control":{"requests":{"1":null}}}')
+            self.assertIsNone(client._saved_result(1))
+            malformed = {"id": 1, "state": "succeeded", "result": "not JSON"}
+            with patch.object(client, "send", side_effect=[{"id": 1}, malformed]):
+                with self.assertRaisesRegex(boson_client.BosonSessionError, "invalid JSON"):
+                    client.call("report_qor")
+
     def test_legacy_stop_falls_back_to_inject_exit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ctrl = Path(tmp) / "ctrl"
