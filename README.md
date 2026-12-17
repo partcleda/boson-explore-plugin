@@ -79,16 +79,14 @@ self-contained.)
     - to   `genblk2.pcpi_div.pcpi_rd_reg[29]`
     - slowest stages: sky130_fd_sc_hd__or4_1 0.487 ns, sky130_fd_sc_hd__or4_1 0.410 ns, sky130_fd_sc_hd__or4_1 0.401 ns
     ```
-  - *Evolve* (`references/evolve.md`) — An evolutionary RTL-optimisation loop
-    with boson as the evaluator. The objective is max Fmax
-    (1/(T − WNS)), min area or min power, optionally with caps on the
-    others, e.g. area ≤ +15 %. Each candidate is one hypothesis, committed,
-    passed through an equivalence gate (lint, boson's formal LEC `check_equivalence`, lockstep
-    co-simulation with directed corners), then scored by boson: compile →
-    timing/area/power. The skill includes anti-gaming
-    rules, a results ledger and a budget. It ends with a declared final
-    that is rerun and signed off. Triggers on "optimise this RTL for Fmax",
-    "run an RTL optimisation loop".
+  - *Evolve* ([workflow](skills/boson-rtl-optimize/references/evolve.md)) —
+    `/boson-rtl-evolve` asks Claude to propose RTL changes within a budget.
+    On compatible builds the [native workspace](skills/boson-rtl-optimize/references/rtl-loop.md)
+    in `boson rtl-loop` archives candidates, checks equivalence and tracks
+    PPA trade-offs. Claude can resume a search, investigate a failed idea
+    and branch from an earlier trial. Older binaries and custom flows
+    retain the manual evaluator. Both paths require lint, directed
+    co-simulation and a final rerun in the target flow.
   - *Work locally* (`references/work-locally.md`) — A hint for both modes:
     iterate on a minimal repro of a hard path, or on one submodule with boson
     and the other tools run on just that, then integrate the winner into the

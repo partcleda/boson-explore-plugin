@@ -12,6 +12,11 @@ description: Use when the RTL itself should change, with boson as the judge — 
 | meet one timing target with the fewest, smallest edits; every edit reviewed | [references/meet-timing.md](references/meet-timing.md) (`scripts/timing_probe.py`) |
 | a budgeted search for the best RTL against an objective (max Fmax, min area or min power, with caps), each candidate equivalence-checked | [references/evolve.md](references/evolve.md) |
 
+For budgeted search, check `boson rtl-loop --help` and follow the
+[evaluator choice](references/evolve.md#choose-the-evaluator). On compatible
+builds the [native workspace](references/rtl-loop.md) manages proof, scoring
+and trial history. Claude chooses parents, proposes edits and records findings.
+
 For a final logical synthesis comparison of area, workload power or leakage,
 use [the cost replay](references/evolve.md#replay-area-and-workload-power)
 on small single-file designs. Keep RTL-only and synthesis tuning results separate.
@@ -40,13 +45,9 @@ first: [references/work-locally.md](references/work-locally.md).
    steps), and say which flow produced each number.
 6. When the question is whether a deep path is the RTL's fault or boson's,
    run `boson-diagnose` (minimal repro) before editing.
-7. **Keep one boson session for the loop.** Read the libraries and the SDC
-   once and send that session every candidate, instead of starting a boson
-   process per candidate: with a large Liberty set the reads are most of a
-   small block's run. [references/evolve.md](references/evolve.md)
-   ("Keep one boson session for the whole loop") has the setup script and
-   the `boson steer` commands; `help design_loop` in the boson shell is the
-   reference.
+7. **Use one evaluator throughout.** With `rtl-loop`, let Boson manage
+   the evaluation processes. For manual search or timing probes, reuse a
+   warm session when possible. See the [session setup](references/evolve.md#keep-one-boson-session-for-the-whole-loop).
 8. **Iterate on a piece when the block is slow or a path is stuck.** You
    can cut a hard path into a minimal repro, or take one submodule at a
    time, run boson and your other tools on just that, and iterate there
