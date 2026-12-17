@@ -5,23 +5,40 @@ iterate within a fixed budget. Every candidate must be **provably the same
 design** at its ports before it gets a score. A faster design that computes
 something different is not a result.
 
+## Choose the evaluator
+
+Run `boson rtl-loop --help` and read `init --help` and `try --help` under
+that subcommand. Use the [native workspace](rtl-loop.md) when it supports
+the requested scoring policy, proof assumptions and frozen flow. Follow
+the setup, equivalence and anti-gaming rules below on either path.
+
+Use [the manual loop](#the-manual-loop) when the installed CLI lacks
+`rtl-loop` or the objective needs a custom flow, such as per-candidate
+VCD replay or physical implementation. If the native workflow encounters
+a failed proof, a constraint error or a missing runtime dependency,
+diagnose it. Never switch evaluators to admit a rejected edit. Keep any
+separate experiment within the original budget.
+
 ## Set up before the first edit
 
 - **Objective**, pick one: max Fmax, min area, min workload power, or min leakage. Optionally add
   caps on the others (e.g. maximise Fmax with area ≤ baseline + 15 %).
-  - Fmax = 1 / (T − WNS), with T the clock period and WNS the worst setup
-    slack after the frozen flow, both in ns.
-  - Tie-break: among candidates within ~0.5 % of the best objective, take
-    the one that is best on the secondary metric.
-- **Budget**: a fixed number of scored evaluations, plus a wall-clock cap.
-  Gate-only runs (no boson) are free.
+  - In the manual flow, estimate single-clock Fmax in GHz as 1 / (T − WNS)
+    with both times in ns. Label the method. Native Fmax uses
+    `measure_fmax`. Check the limiting clock before comparing.
+  - Declare tie-breaking up front. Use a secondary metric within ~0.5 %
+    for manual search or the declared policy order for native search.
+- **Budget** a fixed number of attempts and a wall-clock cap. Native
+  search charges submitted child trials including failures. Manual
+  search counts scored evaluations. Include verification time in planning.
 - **Freeze** the SDC, the clock, the Liberty set and the flow script.
   Record their hashes. For cost objectives choose a baseline meeting
   setup, hold and design rules. Freeze the workload and initial-state
   assumption. Use separate budgets for RTL-only and joint tuning.
-- **For Fmax, pick a clock the baseline clearly misses** (tens of percent
-  short). Repair stops once timing is met, so at a loose clock every good
-  candidate saturates at 1/T and the loop ends up ranking noise.
+- **For the manual Fmax estimate**, choose a clock the baseline misses by
+  tens of percent when permitted. Repair stops once timing is met, so at
+  a loose clock good candidates can saturate at 1/T. Keep the user's
+  target for final confirmation.
 - Work on a git branch with a clean tree. Score the unmodified RTL first
   (iteration 0) and score it twice: the two results should be identical.
 
@@ -49,7 +66,9 @@ something different is not a result.
      check_equivalence -gold {orig/a.sv orig/b.sv} -gate {cand/a.sv cand/b.sv} \
          -top my_top -I {include dirs} -D {DEFINES} -G {PARAM=value}
      ```
-     Run it in the same boson session that scores the candidate. `-init`
+     In manual mode, run it in the same session that scores the candidate.
+     Native trials run their own proof before scoring. Check that the
+     installed defaults match the design's initial-state contract. `-init`
      sets the starting register state (`zero` or `unknown`): match how the
      design is reset. `-blackbox {mod ...}` cuts large submodules both
      copies share unchanged, which keeps the proof small on big blocks;
@@ -93,7 +112,11 @@ something different is not a result.
   rerun, or with a provably equivalent re-phrasing of the same RTL. The
   surface form of the RTL alone can move results by a few percent.
 
-## The loop
+## The manual loop
+
+Use this section and [Running boson](#running-boson) for the fallback
+evaluator. Native searches follow [the workspace steps](rtl-loop.md)
+instead. Both paths use the [reporting format](#reporting-back).
 
 1. **Find the limiting logic.** For area, power or leakage, start with
    [the cost breakdown](#find-expensive-logic-before-editing). Keep timing
