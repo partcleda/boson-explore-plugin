@@ -130,7 +130,7 @@ with BosonSession(boson_bin="boson", control_dir="./loop", libs=libs, extra_args
 - `b.exec(tcl)` / `b.exec_file(path)` execute arbitrary Tcl and automatically
   resolve spilled `results/<id>.json` records when output exceeds the socket
   clip limit.
-- `exec_file` uses Tcl `source` with an absolute path so sibling imports using
+- `exec_file` uses Tcl `source -encoding utf-8` with an absolute path so sibling imports using
   `[info script]` work. The daemon must have access to the file.
 - Pass `attach=True` to connect to an already-running `boson --control <dir>`
   without spawning or stopping it.

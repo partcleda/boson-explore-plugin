@@ -194,8 +194,8 @@ class BosonClientTests(unittest.TestCase):
                     self.assertEqual(res["stdout"], "ran: puts hi\n")
 
                     fres = b.exec_file(script_file)
-                    self.assertEqual(fres["result"], f"source {script_file}")
-                    self.assertEqual(server.requests[-2]["args"], [str(script_file)])
+                    self.assertEqual(fres["result"], f"source -encoding utf-8 {script_file}")
+                    self.assertEqual(server.requests[-2]["args"], ["-encoding", "utf-8", str(script_file)])
 
                     with self.assertRaises(boson_client.BosonCommandError) as ctx:
                         b.call("fail_cmd")

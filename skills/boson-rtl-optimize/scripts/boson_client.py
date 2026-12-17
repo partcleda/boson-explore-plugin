@@ -288,7 +288,7 @@ class BosonSession:
     ) -> dict[str, Any]:
         # Tcl source sets [info script] for scripts that load sibling files.
         return self._submit_and_wait(
-            {"action": "call", "command": "source", "args": [str(Path(path).absolute())], "format": "text"},
+            {"action": "call", "command": "source", "args": ["-encoding", "utf-8", str(Path(path).absolute())], "format": "text"},
             timeout,
         )
 
