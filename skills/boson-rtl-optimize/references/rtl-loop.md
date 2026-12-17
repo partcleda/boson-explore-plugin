@@ -15,7 +15,9 @@ to reset its budget. Keep the workspace, reports and exports out of git.
 
 For a new search, check `boson rtl-loop init --help`. Use trusted inputs,
 a supported Linux host with Landlock ABI 3+, Python 3.9+ and a consistent
-Boson binary and CPU/GPU mode. Put the self-contained RTL tree in `rtl/`.
+Boson binary and CPU/GPU mode. Running Python rewrites via `try --program`
+also requires libseccomp. This example uses a restored tree with `--rtl`.
+Put the self-contained RTL tree in `rtl/`.
 The file list `rtl/files.f` names one source per line relative to itself.
 Keep includes inside the tree. Supply a standalone SDC and repeat `--lib`
 and `--clock` for each required library and clock. The default workspace
@@ -114,8 +116,8 @@ boson rtl-loop annotate v1 --finding "Same mapped fingerprint as v0" \
   --next "Inspect the shared decoder before another arithmetic edit"
 ```
 
-Avoid edits that repeatedly produce the same netlist. Consider an alternative parent if the
-incumbent stalls. Reject apparent improvements from lost constraints,
+Avoid edits that repeatedly produce the same netlist. Try another parent
+if the incumbent stalls. Reject apparent improvements from lost constraints,
 coverage changes or a switch of limiting clocks. Compare multi-clock
 designs under the same clock ratios and reference clock. If you cannot
 rank the target faithfully, use a separate compatible evaluation.
@@ -140,11 +142,14 @@ Keep the default report retention when every original artifact is required.
 
 - If `init --help` offers both options, choose `--retention selective
   --keep-recent 2` at initialization to retain compact summaries and
-  selected full checkpoints. If available, use `keep v1` before its reports expire.
-  On builds supporting regeneration, `reports v1 --to detail-1` can regenerate missing reports. Reserve time
-  for recompilation and investigate any verification mismatch.
+  selected full checkpoints. If available, use `keep v1` before its
+  reports expire. On builds supporting regeneration, `reports v1 --to detail-1`
+  can regenerate missing reports. Reserve time for recompilation and
+  investigate any verification mismatch.
 - If `boson rtl-loop index --help` lists the options, use
   `boson rtl-loop index --to analytics .loop` followed by
   `boson rtl-loop index --to analytics --verify`. Keep analytics private.
-  Check the library, constraints, activity and evaluator identity before
-  comparing trials across workspaces.
+  Read `analytics/summary.json` without extra dependencies. DuckDB is
+  optional for querying the generated views with
+  `duckdb -init analytics/views.sql`. Check the library, constraints,
+  activity and evaluator identity before comparing trials across workspaces.
