@@ -5,6 +5,41 @@ description: Use when the RTL itself should change, with boson as the judge — 
 
 # Changing the RTL with boson as the judge
 
+## Boson CLI and Tcl quick reference
+
+Use these forms rather than guessing flags.
+
+- **Help from a shell:** `boson --no-color -c 'help <cmd>'` or
+  `boson --no-color -c 'help search <words>'`, not `boson help <cmd>`
+  (see `boson-help`, "In batch").
+- **Compile with timing in one step:** load every Liberty file in one call,
+  then hand the SDC to `compile` (or `read_sdc` before it, never both: the
+  constraints would be added twice):
+
+  ```tcl
+  read_liberty {*}$libs
+  compile -f <filelist.f> -top <TOP> -sdc <constraints.sdc> -effort medium -provenance
+  ```
+
+  Read a file list with `compile -f`, not `read_verilog -f` or `read_hdl -f`.
+  Expand a Tcl list of files: `compile {*}$files -top <TOP> ...`, not
+  `compile $files` or `analyze $files`.
+- **Reports:**
+  - `report_qor`
+  - `report_timing -max_paths 5 -format rtl`
+  - `report_bottleneck -max 10 -by rtl_line`: the flag is `-max`, not `-max_paths`.
+  - `report_area -by rtl_line` (needs `compile -provenance`);
+    `report_area -hierarchy` for area per instance.
+- **Equivalence:** always pass `-top`:
+  `check_equivalence -gold_f <ref.f> -gate_f <cand.f> -top <TOP> -timeout 300`.
+  [references/evolve.md](references/evolve.md) says how to choose `-init`.
+- **Reusing a compiled design:** `save_session <path>` after compile, then
+  `load_session <path>; update_timing` in the new shell. `load_session`
+  re-reads the Liberty files itself (`-path_remap old=new` if they moved), but
+  the timing it restores holds only the paths it saved; queries beyond those
+  (`-nworst`, per-group, a deeper `report_bottleneck`) fail with STA-947 until
+  `update_timing` runs.
+
 ## Pick the mode, then read its reference
 
 | the user wants | read |

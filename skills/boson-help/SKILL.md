@@ -52,13 +52,17 @@ steering — read it; it is usually right.
 ## In batch
 
 The scripts in this plugin run boson non-interactively; help works the
-same way there:
+same way there. Pass the help command with `-c`:
 
 ```sh
-echo 'help search tie cells' | boson --no-color
+boson --no-color -c 'help search tie cells'
+boson --no-color -c 'help compile'
 ```
 
-or put the help commands in a one-line script run with `-f`.
+`boson help <tcl_cmd>` does not work: it looks up boson's CLI subcommands
+only, and fails (`unrecognized subcommand`, or a clash with `--no-color`).
+Tcl help has to go through `-c`, stdin (`echo 'help compile' | boson
+--no-color`) or a script run with `-f`.
 
 ## When the ladder comes up empty
 
