@@ -5,6 +5,38 @@ description: Use when the RTL itself should change, with boson as the judge — 
 
 # Changing the RTL with boson as the judge
 
+## Boson CLI and Tcl quick reference
+
+Most failed boson commands in an RTL loop are guessed syntax. Use these forms:
+
+- **Help from a shell:** `boson --no-color -c 'help <cmd>'` or
+  `boson --no-color -c 'help search <words>'`. `boson help <cmd>` looks up
+  CLI subcommands only (it fails with `unrecognized subcommand`); Tcl help
+  goes through `-c`, stdin or `-f`.
+- **Compile with timing in one step:** load the Liberty, then hand the SDC to
+  `compile` (or `read_sdc` before it):
+
+  ```tcl
+  read_liberty <cells.lib>
+  compile -f <filelist.f> -top <TOP> -sdc <constraints.sdc> -effort medium -provenance
+  ```
+
+  `compile -f` reads the file list; there is no `read_verilog -f` or
+  `read_hdl -f`. For a Tcl list of files, expand it:
+  `compile {*}$files -top <TOP> ...`, never `compile $files` or `analyze $files`.
+- **Reports:** `report_qor`; `report_timing -max_paths 5 -format rtl`;
+  `report_bottleneck -max 10 -by rtl_line` (its flag is `-max`, not
+  `-max_paths`); `report_area -by rtl_line` (needs `compile -provenance`) or
+  `report_area -hierarchy` per module.
+- **Equivalence:** always pass `-top`:
+  `check_equivalence -gold_f <ref.f> -gate_f <cand.f> -top <TOP> -timeout 300`.
+- **Reusing a compiled design:** `save_session <path>` after compile, then
+  `read_liberty <cells.lib>; load_session <path>; update_timing` in the new
+  shell. Without `read_liberty` and `update_timing`, the loaded session only
+  serves the timing paths saved with it. For a loop over many candidates,
+  keep one live session instead
+  ([references/evolve.md](references/evolve.md)).
+
 ## Pick the mode, then read its reference
 
 | the user wants | read |
