@@ -7,35 +7,38 @@ description: Use when the RTL itself should change, with boson as the judge — 
 
 ## Boson CLI and Tcl quick reference
 
-Most failed boson commands in an RTL loop are guessed syntax. Use these forms:
+Use these forms rather than guessing flags.
 
 - **Help from a shell:** `boson --no-color -c 'help <cmd>'` or
-  `boson --no-color -c 'help search <words>'`. `boson help <cmd>` looks up
-  CLI subcommands only (it fails with `unrecognized subcommand`); Tcl help
-  goes through `-c`, stdin or `-f`.
-- **Compile with timing in one step:** load the Liberty, then hand the SDC to
-  `compile` (or `read_sdc` before it):
+  `boson --no-color -c 'help search <words>'`, not `boson help <cmd>`
+  (see `boson-help`, "In batch").
+- **Compile with timing in one step:** load every Liberty file in one call,
+  then hand the SDC to `compile` (or `read_sdc` before it, never both: the
+  constraints would be added twice):
 
   ```tcl
-  read_liberty <cells.lib>
+  read_liberty {*}$libs
   compile -f <filelist.f> -top <TOP> -sdc <constraints.sdc> -effort medium -provenance
   ```
 
-  `compile -f` reads the file list; there is no `read_verilog -f` or
-  `read_hdl -f`. For a Tcl list of files, expand it:
-  `compile {*}$files -top <TOP> ...`, never `compile $files` or `analyze $files`.
-- **Reports:** `report_qor`; `report_timing -max_paths 5 -format rtl`;
-  `report_bottleneck -max 10 -by rtl_line` (its flag is `-max`, not
-  `-max_paths`); `report_area -by rtl_line` (needs `compile -provenance`) or
-  `report_area -hierarchy` per module.
+  Read a file list with `compile -f`, not `read_verilog -f` or `read_hdl -f`.
+  Expand a Tcl list of files: `compile {*}$files -top <TOP> ...`, not
+  `compile $files` or `analyze $files`.
+- **Reports:**
+  - `report_qor`
+  - `report_timing -max_paths 5 -format rtl`
+  - `report_bottleneck -max 10 -by rtl_line`: the flag is `-max`, not `-max_paths`.
+  - `report_area -by rtl_line` (needs `compile -provenance`);
+    `report_area -hierarchy` for area per instance.
 - **Equivalence:** always pass `-top`:
   `check_equivalence -gold_f <ref.f> -gate_f <cand.f> -top <TOP> -timeout 300`.
+  [references/evolve.md](references/evolve.md) says how to choose `-init`.
 - **Reusing a compiled design:** `save_session <path>` after compile, then
-  `read_liberty <cells.lib>; load_session <path>; update_timing` in the new
-  shell. Without `read_liberty` and `update_timing`, the loaded session only
-  serves the timing paths saved with it. For a loop over many candidates,
-  keep one live session instead
-  ([references/evolve.md](references/evolve.md)).
+  `load_session <path>; update_timing` in the new shell. `load_session`
+  re-reads the Liberty files itself (`-path_remap old=new` if they moved), but
+  the timing it restores holds only the paths it saved; queries beyond those
+  (`-nworst`, per-group, a deeper `report_bottleneck`) fail with STA-947 until
+  `update_timing` runs.
 
 ## Pick the mode, then read its reference
 

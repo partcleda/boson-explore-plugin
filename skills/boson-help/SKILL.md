@@ -60,9 +60,9 @@ boson --no-color -c 'help compile'
 ```
 
 `boson help <tcl_cmd>` does not work: it looks up boson's CLI subcommands
-only and fails with `unrecognized subcommand`. Tcl help has to go through
-`-c`, stdin (`echo 'help compile' | boson --no-color`) or a script run with
-`-f`.
+only, and fails (`unrecognized subcommand`, or a clash with `--no-color`).
+Tcl help has to go through `-c`, stdin (`echo 'help compile' | boson
+--no-color`) or a script run with `-f`.
 
 ## When the ladder comes up empty
 
