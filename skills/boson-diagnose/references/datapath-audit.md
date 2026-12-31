@@ -56,26 +56,25 @@ profile spans as independent work.
 
 ## Auditing the datapath compiler pass by pass
 
-First establish which optimizer ran. `datapath_compiler` defaults to `auto`,
-which uses boson's datapath compiler where the effort's compile settings do
-(medium, the default) and the word-level passes otherwise; the two never both
-run. `datapath_compiler true` forces it at any effort of the standard compile. The `DPC-001`/`DPC-002` messages in the log confirm
-it ran and name each pass. A compile that takes the general path (the
-`-timing_driven` loop, `-map_engine extern`) keeps the word-level passes and
-refuses `datapath_compiler true` (SYN-453). Check `help datapath_compiler`
-on the installed build when the log disagrees.
+On current builds, every `compile` optimizes the datapath with boson's
+datapath compiler; there is no other datapath optimizer to choose between.
+The `datapath_compiler` app variable was removed. Setting it to `auto` or
+`true` warns `CMD-622` and is ignored, and `false` is refused with `CMD-623`.
+A `DPC-001` line in the log confirms the datapath compiler ran on the top
+module; it does not list the passes. On an older build, check
+`help datapath_compiler` and the log to learn which optimizer ran before
+auditing it.
 
-Do not assume `synth_graph_snapshot_dir` captures those passes. Check the
-snapshot index against the compiler's enabled pass list, including repeated
-passes. Some builds record only the graph stamped after the datapath
-compiler finishes. Likewise, `report_elaborated -full` may read the original
+`synth_graph_snapshot_dir` records the datapath compiler's design as
+elaborated and after each pass. Still check the snapshot index against the
+enabled pass list, including repeated passes: older builds record only the
+graph stamped after the datapath compiler finishes. Likewise, `report_elaborated -full` may read the original
 elaboration tape even after `dp_<pass>` commands changed the working design.
 An unchanged report is then missing observation, not evidence of a no-op.
 
 When the shell lacks intermediate snapshots, use the matching checkout's
-Rust API. `compile_datapath` with `DatapathOptSettings.take_snapshots = true`
-returns a tape after each enabled pass. Alternatively, run the enabled pass
-list over `Design` and dump `design.to_tape()` after each pass with
+Rust API: `compile_datapath` returns only the final tape, so run the enabled
+pass list (`passes::enabled` for the settings in use) over `Design` and dump `design.to_tape()` after each pass with
 `boson_elab_tape::dump_tape_text`. Add a sequence number to every filename:
 pass names can repeat. Retain the initial tape, complete intermediate tapes,
 operator widths and fanins, live-node counts by kind, and the final tape.
